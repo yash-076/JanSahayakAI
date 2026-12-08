@@ -32,13 +32,30 @@ def api(method, payload):
     return data["result"]
 
 
-def normalize(update):
-    """Retain only supported private-chat input; ignore edits, groups and bots."""
+def ignored_reason(update):
+    """Diagnostic categories only: never log message text or account identifiers."""
+    if not update.get("message"):
+        return "non_message_update"
     message = update.get("message") or {}
     chat = message.get("chat") or {}
     sender = message.get("from") or {}
-    if chat.get("type") != "private" or sender.get("is_bot") or chat.get("id") != sender.get("id") or not isinstance(chat.get("id"), int):
+    if chat.get("type") != "private":
+        return "non_private_chat"
+    if sender.get("is_bot"):
+        return "bot_sender"
+    if not isinstance(chat.get("id"), int) or isinstance(chat.get("id"), bool):
+        return "invalid_chat_id"
+    if chat.get("id") != sender.get("id"):
+        return "sender_mismatch"
+    return None
+
+
+def normalize(update):
+    """Retain only supported private-chat input; ignore edits, groups and bots."""
+    if ignored_reason(update):
         return None
+    message = update["message"]
+    chat = message["chat"]
     text = str(message.get("text") or message.get("caption") or "")[:10000]
     commands = {"/start": "start", "/new": "new", "/cancel": "cancel", "/help": "help", "/english": "english", "/hindi": "hindi"}
     head = text.split(maxsplit=1)[0].split("@", 1)[0].lower() if text else ""
@@ -56,6 +73,17 @@ def normalize(update):
     return str(chat["id"]), payload
 
 
+def receipt_metadata(update):
+    """Describe a delivery before filtering, without its text or raw user IDs."""
+    from app.access.tracking import account_marker
+    message = update.get("message") or {}
+    sender = message.get("from") or {}
+    chat = message.get("chat") or {}
+    kind = ",".join(key for key in update if key != "update_id" and re.fullmatch(r"[a-z_]+", key))[:80]
+    marker = account_marker(bot_id(), str(sender["id"])) if isinstance(sender.get("id"), int) else "unavailable"
+    return {"kind": kind, "account_check": marker, "private_chat": chat.get("type") == "private", "ignored_reason": ignored_reason(update)}
+
+
 def poll_once():
     if not ready():
         return False
@@ -67,16 +95,21 @@ def poll_once():
         if row is None:
             return False
         offset = row["next_update_id"]
-        updates = api("getUpdates", {"offset": offset, "limit": 100, "timeout": 0, "allowed_updates": ["message"]})
+        # Receive all default update types so unsupported deliveries are visible
+        # in diagnostics instead of being silently excluded at Telegram.
+        updates = api("getUpdates", {"offset": offset, "limit": 100, "timeout": 0, "allowed_updates": []})
         for update in updates:
             update_id = update.get("update_id")
             if not isinstance(update_id, int) or update_id < offset:
                 continue
+            log.warning("Telegram delivery %s: %s", update_id, receipt_metadata(update))
             normalized = normalize(update)
             if normalized:
                 peer, payload = normalized
                 conv = conversation(conn, "telegram", f"{bot_id()}:{peer}", peer, bot_id())
                 enqueue(conn, conv, f"telegram:{bot_id()}:{update_id}", "message", payload)
+            else:
+                log.warning("Telegram update %s ignored: %s", update_id, ignored_reason(update))
             offset = max(offset, update_id + 1)
         # Telegram acknowledges this batch only on the next request. Inbox and
         # cursor commit together; after a crash the unique event key deduplicates.
@@ -119,6 +152,13 @@ def run(stop):
     while not stop.is_set():
         try:
             poll_once()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 409:
+                log.error("Telegram polling conflict (HTTP 409): another receiver is polling this bot. Stop that receiver or rotate the token in BotFather and update backend .env.")
+            elif exc.response.status_code == 401:
+                log.error("Telegram token rejected (HTTP 401): update TELEGRAM_BOT_TOKEN in backend .env and restart.")
+            else:
+                log.warning("Telegram polling unavailable: HTTP %s", exc.response.status_code)
         except Exception as exc:
             log.warning("Telegram polling unavailable: %s", type(exc).__name__)
         stop.wait(2)

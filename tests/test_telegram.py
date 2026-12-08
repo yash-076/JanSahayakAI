@@ -259,3 +259,86 @@ def test_written_address_can_be_overridden_by_real_pin(monkeypatch):
 @pytest.mark.parametrize('text', ['208002', 'skip', 'here', 'my house', '123456 987654'])
 def test_incomplete_address_is_not_accepted_locally(text):
     assert not service._direct_address(text)
+
+
+def test_multiple_private_accounts_are_normalized_and_replied_to_independently(configured, monkeypatch):
+    # Telegram IDs can exceed 32 bits; both accounts must be accepted unchanged.
+    peers = [123456789, 9876543210123]
+    requests = []
+    monkeypatch.setattr(telegram, 'api', lambda method, payload: requests.append(payload) or {'message_id':len(requests)})
+    for peer in peers:
+        event = update('/start mobilecheck', chat={'type':'private','id':peer}, **{'from':{'id':peer,'is_bot':False}})
+        identity, payload = telegram.normalize(event)
+        assert identity == str(peer) and payload['Body'] == 'start'
+        telegram.send_message(telegram.bot_id(), identity, 'Consent prompt')
+    assert [request['chat_id'] for request in requests] == peers
+
+
+def test_rejection_diagnostics_do_not_include_message_or_sender():
+    event=update('Private complaint text',chat={'type':'group','id':42})
+    assert telegram.ignored_reason(event)=='non_private_chat'
+    event=update('Private complaint text', **{'from':{'id':43}})
+    assert telegram.ignored_reason(event)=='sender_mismatch'
+    assert telegram.ignored_reason(update('/start')) is None
+
+
+def test_two_account_ping_pipeline_in_postgres(configured, monkeypatch):
+    """Independent private inboxes and replies, with no real Telegram/AI calls."""
+    import os
+    import psycopg
+    from psycopg.rows import dict_row
+    if os.environ.get('JANSAHAYAK_DB_TESTS') != '1':
+        pytest.skip('Opt-in PostgreSQL test')
+    monkeypatch.setattr(settings,'twilio_enabled',False)
+    conn=psycopg.connect(settings.database_url,row_factory=dict_row,connect_timeout=10)
+    conn.execute('BEGIN')
+    @contextmanager
+    def tx():
+        with conn.transaction(): yield conn
+    monkeypatch.setattr(telegram,'get_conn',tx)
+    monkeypatch.setattr(worker,'get_conn',tx)
+    peers=[123456789,9876543210123]
+    batch=[]
+    sent=[]
+    for index,peer in enumerate(peers,1):
+        event=update('/ping',chat={'type':'private','id':peer},**{'from':{'id':peer,'is_bot':False}})
+        event['update_id']=index
+        batch.append(event)
+    def api(method,payload):
+        if method=='getUpdates': return batch
+        assert method=='sendMessage'
+        sent.append(payload)
+        return {'message_id':len(sent)}
+    monkeypatch.setattr(telegram,'api',api)
+    try:
+        if conn.execute("SELECT 1 FROM channel_conversations WHERE channel='telegram' AND sender=%s",(telegram.bot_id(),)).fetchone():
+            pytest.skip('Synthetic bot has existing saved conversations')
+        conn.execute('DELETE FROM telegram_poll_offsets WHERE bot_id=%s',(telegram.bot_id(),))
+        assert telegram.poll_once()
+        for _ in peers:
+            assert worker.process_one()
+            assert worker.deliver_one()
+        assert [message['chat_id'] for message in sent]==peers
+        assert all('bot is online' in message['text'] for message in sent)
+        assert sent[0]['text'] != sent[1]['text']
+        assert not worker.process_one() and not worker.deliver_one()
+        rows=conn.execute("SELECT peer,state FROM channel_conversations WHERE channel='telegram' AND sender=%s",(telegram.bot_id(),)).fetchall()
+        assert {row['peer'] for row in rows}=={str(peer) for peer in peers}
+        assert all(row['state']['stage']=='consent' for row in rows)
+    finally:
+        conn.rollback();conn.close()
+
+
+def test_delivery_diagnostics_observe_both_accounts_without_content(configured):
+    peers=[123456789,9876543210123]
+    markers=[]
+    for peer in peers:
+        event=update('Private complaint and login secret',chat={'type':'private','id':peer},**{'from':{'id':peer,'is_bot':False}})
+        metadata=telegram.receipt_metadata(event)
+        assert metadata['kind']=='message' and metadata['private_chat']
+        assert metadata['ignored_reason'] is None
+        assert str(peer) not in str(metadata) and 'Private complaint' not in str(metadata)
+        markers.append(metadata['account_check'])
+    assert markers[0]!=markers[1]
+    unsupported=telegram.receipt_metadata({'update_id':99,'business_message':{'text':'private'}})
+    assert unsupported['kind']=='business_message' and unsupported['ignored_reason']=='non_message_update'

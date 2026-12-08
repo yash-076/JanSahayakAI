@@ -178,3 +178,32 @@ def test_database_two_users_single_use_login_and_private_tracking(monkeypatch):
         assert client.get('/citizen/complaints',headers=headers).status_code==401
     finally:
         conn.rollback();conn.close()
+
+
+def test_ping_is_local_preserves_draft_and_distinguishes_accounts(monkeypatch):
+    monkeypatch.setattr(settings,'telegram_bot_token','synthetic-diagnostic-secret')
+    monkeypatch.setattr(tracking,'list_owned',lambda *args:pytest.fail('Ping must not fetch complaints'))
+    conv={'sender':'bot','peer':'123456789','state':{'stage':'intake','draft':'Existing draft','session_id':'existing'}}
+    result=tracking.bot_command(None,conv,{'Body':'/ping'})
+    assert result['stage']=='intake' and result['draft']=='Existing draft' and result['session_id']=='existing'
+    first=tracking.account_marker('bot','123456789')
+    second=tracking.account_marker('bot','9876543210123')
+    assert first!=second and first==tracking.account_marker('bot','123456789')
+    assert first in result['prompt'] and '123456789' not in result['prompt']
+    assert 'prompt' not in conv['state']
+
+
+def test_complaint_list_and_help_never_invent_another_reference(monkeypatch):
+    from app.channels import service as channels
+    import re
+    conv={'sender':'bot','peer':'owner','state':{'stage':'done','public_id':'JS-1172'}}
+    monkeypatch.setattr(tracking,'list_owned',lambda *args:[{'public_id':'JS-1172','status':'open','created_at':'2026-12-09'}])
+    result=tracking.bot_command(None,conv,{'Body':'/mycomplaints'})
+    assert set(re.findall(r'JS-\d+',result['prompt']))=={'JS-1172'}
+    assert '/track JS-1172' in result['prompt']
+    monkeypatch.setattr(tracking,'list_owned',lambda *args:[])
+    empty=tracking.bot_command(None,conv,{'Body':'/mycomplaints'})
+    usage=tracking.bot_command(None,conv,{'Body':'/track'})
+    help_state=channels.advance(None,conv['state'],'telegram',{'Body':'help'})
+    for state in [empty,usage,help_state]:
+        assert not re.search(r'JS-\d+',state['prompt'])

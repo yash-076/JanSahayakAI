@@ -1,10 +1,18 @@
 """Citizen-safe tracking responses: no other reporters, references or audit payloads."""
 import copy
 import re
+import hashlib
+import hmac
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from app.access.service import check_owner, issue_login_code
+from app.core.config import settings
+
+
+def account_marker(sender, peer):
+    # A diagnostic label, never a login credential or a raw Telegram identifier.
+    return hmac.new(settings.telegram_bot_token.encode(), f'{sender}:{peer}'.encode(), hashlib.sha256).hexdigest()[:10]
 
 
 def list_owned(conn, actor, page=1):
@@ -54,10 +62,14 @@ def bot_command(conn, conv, payload):
     text = str(payload.get('Body') or '').strip()
     parts = text.split()
     command = parts[0].split('@',1)[0].lstrip('/').lower() if parts else ''
-    if command not in {'mycomplaints','complaints','track','status','login'}:
+    if command not in {'mycomplaints','complaints','track','status','login','ping'}:
         return None
     actor = {'role':'citizen','bot_id':conv['sender'],'peer':conv['peer']}
     state = copy.deepcopy(conv['state'])
+    if command == 'ping':
+        state['prompt'] = ('JanSahayak bot is online.\nAccount check: ' + account_marker(conv['sender'],conv['peer'])
+            + '\nMatching codes on two devices mean the same Telegram account. Different codes mean different accounts, with separate complaint lists.\nThis is a diagnostic code, not a sign-in code. Use /help for commands.')
+        return state
     if command == 'login':
         code = issue_login_code(conn,actor)
         state['prompt'] = f'Website sign-in code (valid 5 minutes, one use):\n{code}\nPaste it in the citizen website sign-in form. Never share this code. /mycomplaints lists your complaints.'
@@ -69,10 +81,15 @@ def bot_command(conn, conv, payload):
         page=int(parts[1]) if len(parts)==2 else 1
         rows=list_owned(conn,actor,page)
         state['prompt']='Your complaints:\n'+'\n'.join(f"{r['public_id']} · {r['status']} · {str(r['created_at'])[:10]}" for r in rows) if rows else 'No complaints found on this page in your account.'
-        state['prompt']+=f'\n/track JS-1000 shows details. /mycomplaints {page+1} shows the next page.'
+        if rows:
+            state['prompt']+=f"\nTo track your complaint, send /track {rows[0]['public_id']}"
+        if len(rows)==10:
+            state['prompt']+=f'\n/mycomplaints {page+1} shows the next page.'
+        elif page>1:
+            state['prompt']+=f'\n/mycomplaints {page-1} shows the previous page.'
         return state
     if len(parts)!=2 or not re.fullmatch(r'JS-\d{1,20}',parts[1].upper()):
-        state['prompt']='Use /track JS-1000 with your complaint reference, or /mycomplaints.'
+        state['prompt']='Send /track followed by your complaint reference. /mycomplaints lists your own references.'
         return state
     try:
         data=owned_tracking(conn,actor,parts[1].upper())

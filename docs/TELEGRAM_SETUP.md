@@ -107,3 +107,32 @@ processing audit records. Historical anonymous website, WhatsApp and phone
 complaints have no proven Telegram owner and remain available to authorized
 staff, not claimable by entering a reference. They are not assigned to whichever
 user requests them first. Keep the staff access key separate from bot credentials.
+
+## Mobile/account diagnostics
+
+Send `/ping` in the bot's direct chat. It uses no AI and preserves complaint
+drafts. The reply includes an anonymous account marker: matching markers on two
+devices mean the bot sees the same Telegram account; different markers mean
+separate identities and separate complaint lists. The marker is not a login code
+and changes if the bot token is rotated.
+
+Polling records ignored update IDs and reason categories in server logs, without
+message contents or Telegram account IDs. Private user messages remain supported
+regardless of which Telegram client sent them. Groups and bot senders remain
+excluded. Production hosting is not required for phone users, but the local
+backend must stay awake, running and online to answer.
+
+### HTTP 409: another receiver is consuming messages
+
+Telegram may reject `getUpdates` with `409 Conflict: terminated by other
+getUpdates request`. Separate receivers using the same token can take updates
+before this backend sees them; this can look like only one account works. The
+poller now reports this conflict explicitly without logging credentials.
+
+Stop the other receiver. If it cannot be located, use BotFather's `/revoke` flow
+for this bot, obtain the replacement token, and update only this backend's
+`TELEGRAM_BOT_TOKEN`. Restart the backend and test `/ping` from both accounts.
+Do not give the replacement token to another polling application. Rotation keeps
+the bot ID, so existing complaint ownership and website sessions are preserved;
+only the anonymous `/ping` marker changes. Do not drop pending updates or reset
+the durable cursor to diagnose this error.

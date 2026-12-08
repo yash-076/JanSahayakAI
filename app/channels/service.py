@@ -221,7 +221,7 @@ def _advance(conn, old_state, channel, payload, kind="message") -> dict:
     text = str(payload.get("Body") or payload.get("Digits") or "").strip()[:10000]
     command = text.casefold()
     if channel == "telegram" and command == "help":
-        return prompt(state, "JanSahayak: /start, /new, /cancel, /english, /hindi, /mycomplaints, /track JS-1000, /login. Reply AGREE to consent, describe the issue, then confirm a map match or share the issue location using Telegram's attachment menu. Voice notes and photos require confirmation. Send only public issue details.")
+        return prompt(state, "JanSahayak: /start, /new, /cancel, /english, /hindi, /mycomplaints, /login, /ping. To track a complaint, send /track followed by your own reference from /mycomplaints. Reply AGREE to consent, describe the issue, then confirm a map match or share the issue location using Telegram's attachment menu. Voice notes and photos require confirmation. Send only public issue details.")
     if kind == "recording_failed":
         return prompt(state, tr(state, "The recording was unavailable. Please record again after the beep.", "रिकॉर्डिंग उपलब्ध नहीं हुई। कृपया बीप के बाद दोबारा बोलें।"))
     if command in {"cancel", "stop", "रद्द"}:
