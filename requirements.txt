@@ -1,0 +1,27 @@
+# Core web & validation
+fastapi
+uvicorn[standard]
+pydantic
+python-dotenv
+python-multipart
+
+# Database (PostgreSQL + PostGIS + pgvector)
+psycopg[binary]
+
+# LLM & Embeddings
+langchain-core
+langchain-google-genai
+langchain-openai
+
+# Speech to text
+groq
+openai
+
+# PII masking & Images
+presidio-analyzer
+presidio-anonymizer
+pillow
+
+# Testing
+pytest
+httpx
