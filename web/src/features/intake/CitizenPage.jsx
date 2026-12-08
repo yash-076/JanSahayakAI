@@ -284,6 +284,16 @@ export default function Citizen() {
                 <div className="result-task" key={task.id}>
                   <div>
                     <strong>{humanize(task.category)}</strong>
+                    {task.is_duplicate && (
+                      <p className="caption">
+                        {t("Linked to original complaint", "मूल शिकायत से जुड़ी")}:{" "}
+                        {task.parent_public_id} · {task.report_count}{" "}
+                        {t(
+                          "reports. Your reference is retained.",
+                          "शिकायतें। आपकी आईडी सुरक्षित है।",
+                        )}
+                      </p>
+                    )}
                     <small>
                       {task.department || t("Human review", "अधिकारी समीक्षा")} ·{" "}
                       {task.suffix} ·{" "}

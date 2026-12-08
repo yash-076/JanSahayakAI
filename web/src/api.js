@@ -200,6 +200,15 @@ export const api = {
       ...jsonBody(data),
     }),
 
+  resolutionStatus: (id) => request(`/tasks/${id}/resolution`),
+  officerResolved: (id, data) =>
+    request(`/tasks/${id}/officer-resolved`, {
+      method: "POST",
+      ...jsonBody(data),
+    }),
+  markDuplicate: (id, data) =>
+    request(`/tasks/${id}/duplicate`, { method: "POST", ...jsonBody(data) }),
+
   // Verification
   uploadEvidence: (taskId, { kind, file }) => {
     const fd = new FormData();
@@ -213,6 +222,17 @@ export const api = {
       ...jsonBody({ resolved }),
     }),
   getVerification: (taskId) => request(`/tasks/${taskId}/verification`),
+
+  adminOperations: (days = 0) => request(`/admin/operations?days=${days}`),
+  periodicRca: (runId) =>
+    request(`/rootcause/periodic${runId ? `?run_id=${runId}` : ""}`),
+  queuePeriodicRca: () =>
+    request("/rootcause/periodic/run", { method: "POST" }),
+  updateRcaInspection: (id, data) =>
+    request(`/rootcause/inspections/${id}`, {
+      method: "POST",
+      ...jsonBody(data),
+    }),
 
   // Root-cause alerts
   runRootcause: () => request("/rootcause/run", { method: "POST" }),

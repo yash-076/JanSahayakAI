@@ -20,13 +20,15 @@ from app.intelligence.router import router as intelligence_router
 
 from app.channels.router import router as channels_router
 from app.resolution.router import router as resolution_router
+from app.oversight.router import router as oversight_router
 
 
 @asynccontextmanager
 async def lifespan(app):
     from app.channels.worker import start_worker
     from app.resolution.worker import start_worker as start_resolution_worker
-    handles = [handle for handle in (start_worker(), start_resolution_worker()) if handle]
+    from app.oversight.worker import start_worker as start_rca_worker
+    handles = [handle for handle in (start_worker(), start_resolution_worker(), start_rca_worker()) if handle]
     try:
         yield
     finally:
@@ -84,6 +86,7 @@ app.include_router(rootcause_router)
 app.include_router(intelligence_router)
 app.include_router(channels_router)
 app.include_router(resolution_router)
+app.include_router(oversight_router)
 
 
 @app.get("/health")

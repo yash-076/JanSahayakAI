@@ -29,6 +29,7 @@ export default function Officer({
     [status, setStatus] = useState("active"),
     [authority, setAuthority] = useState(initialAuthority),
     [query, setQuery] = useState(""),
+    [includeDuplicates, setIncludeDuplicates] = useState(false),
     [selected, setSelected] = useState(null),
     [reviewDetails, setReviewDetails] = useState({}),
     [loading, setLoading] = useState(true),
@@ -56,8 +57,10 @@ export default function Officer({
   useEffect(() => {
     load();
   }, []);
+  const primaryTasks = tasks.filter((item) => !item.is_duplicate);
   const filtered = tasks.filter(
     (item) =>
+      (includeDuplicates || !item.is_duplicate) &&
       (!department || item.department === department) &&
       (!authority ||
         (authority === "escalated"
@@ -120,14 +123,16 @@ export default function Officer({
         <Stat
           label={t("Active tasks", "सक्रिय कार्य")}
           value={
-            loading ? null : tasks.filter((i) => i.status !== "closed").length
+            loading
+              ? null
+              : primaryTasks.filter((i) => i.status !== "closed").length
           }
           note={t("Across all desks", "सभी विभागों में")}
           icon="inbox"
         />
         <Stat
           label={t("Overdue", "समय सीमा पार")}
-          value={loading ? null : tasks.filter((i) => i.overdue).length}
+          value={loading ? null : primaryTasks.filter((i) => i.overdue).length}
           note={t("Require immediate attention", "तुरंत ध्यान जरूरी")}
           tone="red"
           icon="clock"
@@ -142,7 +147,9 @@ export default function Officer({
         <Stat
           label={t("Completed tasks", "पूरे हुए कार्य")}
           value={
-            loading ? null : tasks.filter((i) => i.status === "closed").length
+            loading
+              ? null
+              : primaryTasks.filter((i) => i.status === "closed").length
           }
           note={t("Recorded as closed", "बंद किए गए कार्य")}
           icon="check"
@@ -157,7 +164,7 @@ export default function Officer({
               className={tab === "tasks" ? "active" : ""}
               onClick={() => navigate("/officer")}
             >
-              {t("Work queue", "कार्य सूची")} <Badge>{tasks.length}</Badge>
+              {t("Work queue", "कार्य सूची")} <Badge>{primaryTasks.length}</Badge>
             </button>
             <button
               className={tab === "reviews" ? "active" : ""}
@@ -173,6 +180,15 @@ export default function Officer({
         </div>
         {tab === "tasks" ? (
           <>
+            <label className="department-choice">
+              <input
+                type="checkbox"
+                checked={includeDuplicates}
+                onChange={(e) => setIncludeDuplicates(e.target.checked)}
+              />
+              {t("Show linked duplicate reports", "जुड़ी दोहराई शिकायतें दिखाएं")} ·{" "}
+              {tasks.length - primaryTasks.length}
+            </label>
             <div className="table-toolbar">
               <div className="search-input">
                 <Icon name="search" />
@@ -266,6 +282,17 @@ export default function Officer({
                             >
                               {task.public_id}-{task.suffix}
                             </button>
+                            {task.report_count > 1 && (
+                              <Badge tone="amber">
+                                {task.report_count} {t("reports", "शिकायतें")}
+                              </Badge>
+                            )}
+                            {task.is_duplicate && (
+                              <small className="block">
+                                {t("Linked to", "मूल शिकायत")}{" "}
+                                {task.parent_public_id}
+                              </small>
+                            )}
                             <p className="table-summary">
                               {task.summary || humanize(task.category)}
                             </p>
@@ -395,6 +422,7 @@ export default function Officer({
           key={selected}
           id={selected}
           departments={departments}
+          parentCandidates={primaryTasks}
           onSelectTask={setSelected}
           onClose={() => setSelected(null)}
           onUpdate={load}

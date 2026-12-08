@@ -21,7 +21,7 @@ export default function AdminLayout() {
         {
           url: "/admin/patterns",
           icon: "refresh",
-          label: t("Recurrence alerts", "बार-बार की समस्याएं"),
+          label: t("Root-cause analysis", "मूल कारण विश्लेषण"),
         },
         {
           url: "/admin/audit",

@@ -62,11 +62,11 @@ class WorkflowUpdate(BaseModel):
 
 @router.post("/tasks/{task_id}/workflow")
 def update_workflow(task_id: int, payload: WorkflowUpdate):
-    from app.resolution.service import mark_officer_resolved, cancel_pending, group, lock_workflow
+    from app.resolution.service import mark_officer_resolved, cancel_pending, group, lock_workflow, _set_group
     with get_conn() as conn, conn.cursor() as cur:
         lock_workflow(conn)
         try:
-            _, root_id, _ = group(conn, task_id)
+            _, root_id, members = group(conn, task_id)
         except LookupError as exc:
             raise HTTPException(404, str(exc)) from exc
         if root_id != task_id:
@@ -85,6 +85,7 @@ def update_workflow(task_id: int, payload: WorkflowUpdate):
             raise HTTPException(409, "Closed tasks must be reopened by a citizen verification decision.")
         cur.execute("UPDATE tasks SET assigned_to = %s, status = %s WHERE id = %s RETURNING id, assigned_to, status, updated_at", (payload.assigned_to, payload.status, task_id))
         result = cur.fetchone()
+        _set_group(conn, members, payload.status)
         note, _ = mask_pii(payload.note)
         audit(conn, payload.officer, "workflow_updated", "task", str(task_id), {"status": payload.status, "assigned_to": payload.assigned_to, "note": note})
     return result

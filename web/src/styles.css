@@ -2788,3 +2788,53 @@ th,
     align-items: flex-start;
   }
 }
+
+/* Administrative geography and preventive governance. */
+.oversight-period,.rca-window {display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap;margin:0 0 24px;color:var(--muted);font-size:.83rem}
+.oversight-period .field-label {min-width:240px;margin:0}
+.oversight-map-panel {padding-bottom:22px;margin-bottom:24px}
+.oversight-map-panel .table-toolbar {padding:0 0 16px}
+.oversight-map-panel .table-toolbar input {flex:1;min-width:160px}
+.admin-complaint-map {height:460px;width:100%;border-radius:12px;z-index:0;border:1px solid var(--border);margin:12px 0 18px}
+.complaint-map-marker {background:none;border:0;filter:drop-shadow(0 1px 2px #17332e45)}
+.map-legend {display:flex;align-items:center;flex-wrap:wrap;gap:12px 22px;font-size:.8rem;color:var(--muted)}
+.map-legend>span {display:inline-flex;align-items:center;gap:6px}
+.map-legend>strong {color:var(--text)}
+.dept-dot {display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:3px;flex-shrink:0}
+.map-reference-list summary {font-size:.85rem;font-weight:600;cursor:pointer}
+.map-reference-list .table-scroll {max-height:360px;margin-top:16px}
+.oversight-charts,.rca-finding-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-bottom:24px}
+.oversight-charts .panel {min-width:0}
+.department-bars {margin:22px 0}
+.department-bar-row {margin:0 0 18px}
+.department-bar-row>div:first-child {display:flex;justify-content:space-between;gap:8px;font-size:.85rem}
+.department-bar-row small {font-size:.73rem;color:var(--muted)}
+.department-bar-track {display:flex;height:18px;border-radius:5px;overflow:hidden;margin:5px 0;background:#f1f4f3;min-width:2px}
+.department-bar-track>span {min-width:0}
+.department-bar-track .resolved-bar {opacity:.3;background-image:repeating-linear-gradient(45deg,transparent,transparent 3px,#fff9 3px,#fff9 5px)!important}
+.category-rank {display:grid;grid-template-columns:minmax(100px,1fr) minmax(50px,1fr) 32px;align-items:center;gap:12px;font-size:.8rem;margin:15px 0}
+.category-rank progress {width:100%;height:7px;accent-color:#78609d}
+.category-rank strong {text-align:right}
+.rca-promo {background:linear-gradient(135deg,#f1edf7,#fbfafc);display:flex;flex-direction:column;align-items:flex-start;justify-content:center}
+.rca-promo p {color:#655b74}
+.rca-promo .btn {margin:10px 0}
+.rca-schedule {display:grid;grid-template-columns:1.5fr 1fr;gap:36px;margin-bottom:24px;border-left:4px solid #8b6aac;background:linear-gradient(120deg,#f9f7fc,#fff)}
+.rca-schedule p {font-size:.88rem;color:var(--muted);margin-bottom:10px}
+.rca-schedule small {font-size:.77rem;color:var(--muted)}
+.rca-window {padding:14px 20px;border:1px solid var(--border);border-radius:10px;background:#fff;justify-content:flex-start}
+.rca-finding {border-top:4px solid;display:flex;flex-direction:column;align-items:flex-start}
+.rca-finding .panel-heading {width:100%}
+.rca-finding h2 {font-size:1.12rem;overflow-wrap:anywhere;margin-bottom:6px}
+.rca-finding h3 {font-size:.9rem;line-height:1.5;margin-top:22px;margin-bottom:8px}
+.rca-finding p {font-size:.87rem;color:var(--muted)}
+.rca-finding>.btn {margin-top:auto}
+.rca-counts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;width:100%;padding:18px 0;margin:8px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
+.rca-counts strong {display:block;font-size:1.65rem;font-weight:650;line-height:1.2}
+.rca-counts small {font-size:.72rem;color:var(--muted);display:block;margin-top:6px}
+.rca-impact-mini {display:flex;flex-direction:column;background:#f5f3f9;border-radius:9px;padding:14px 16px;width:100%;margin:16px 0}
+.rca-impact-mini small {font-size:.75rem;color:var(--muted)}
+.rca-impact-mini strong {font-size:1.4rem;color:#6e528b}
+@media(max-width:950px){.oversight-charts,.rca-finding-grid{grid-template-columns:1fr}.rca-schedule{grid-template-columns:1fr;gap:12px}}
+@media(max-width:600px){.admin-complaint-map{height:340px}.oversight-map-panel .table-toolbar{display:grid;grid-template-columns:1fr;width:100%}.oversight-period .field-label{min-width:0;width:100%}.rca-counts{gap:8px}.rca-window{padding:12px;font-size:.75rem}.map-legend{gap:10px;font-size:.72rem}.rca-finding .panel-heading{flex-wrap:wrap;gap:8px}.category-rank{grid-template-columns:minmax(90px,1fr) minmax(30px,1fr) 26px;gap:8px}}
+
+@media(max-width:600px){.oversight-map-panel .table-toolbar select{width:100%}}

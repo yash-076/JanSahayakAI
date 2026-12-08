@@ -6,6 +6,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.clusters.service import assign_cluster
+from app.clusters.embed import embed_text
+from app.resolution.service import lock_workflow
 from app.core.config import settings
 from app.core.errors import require_location
 from app.core.db import audit
@@ -105,6 +107,17 @@ def create_grievance(
 
     needs_review = force_needs_review or len(reasons) > 0
     review_reason = ", ".join(reasons) if reasons else None
+
+    # Provider calls finish before locking shared work. Acquiring the workflow
+    # lock before cluster writes also avoids a lock-order cycle with the worker.
+    prepared_embeddings = [
+        embed_text(f"{issue.category.value}: {issue.summary or ''}".strip())
+        for issue in extraction.issues
+    ] + [
+        embed_text(f"{action['category']}: {action['summary'] or ''}".strip())
+        for action in support_plan['actions']
+    ]
+    lock_workflow(conn)
 
     with conn.cursor() as cur:
         if lat is not None and lng is not None:
@@ -221,9 +234,9 @@ def create_grievance(
     # Compute initial deterministic priority and fixed SLA deadline (cluster size = 1),
     # then embed & assign geo-semantic duplicate cluster (which refreshes cluster priorities).
     # TODO(Phase 4): call recompute_priority(conn, task_id) after a root-cause alert.
-    for t in created_tasks:
+    for t, vector in zip(created_tasks, prepared_embeddings):
         prio = recompute_priority(conn, t["id"])
-        cluster_res = assign_cluster(conn, t["id"])
+        cluster_res = assign_cluster(conn, t["id"], prepared_embedding=vector)
         t["cluster_id"] = cluster_res.get("cluster_id")
         if t["cluster_id"] is not None:
             prio = recompute_priority(conn, t["id"])
@@ -556,9 +569,11 @@ def get_department_stats(conn: psycopg.Connection) -> dict[str, Any]:
             """
         )
         t_stats = cur.fetchone()
+        cur.execute("SELECT count(*) FILTER (WHERE duplicate_of_task_id IS NULL)::int AS parent_work_orders FROM tasks")
+        parent_stats = cur.fetchone()
 
     total_tasks = t_stats["total_tasks"]
-    work_orders = t_stats["unclustered_tasks"] + t_stats["cluster_count"]
+    work_orders = parent_stats["parent_work_orders"]
     reduction_pct = (
         round(((total_tasks - work_orders) / total_tasks) * 100.0, 1)
         if total_tasks
@@ -618,6 +633,17 @@ def reroute_task(
     officer: str,
 ) -> dict[str, Any] | None:
     """Reassign a task's department, clear review flags when resolved, and audit."""
+    from app.resolution.service import group, lock_workflow, cancel_pending
+    lock_workflow(conn)
+    try:
+        current, root_id, members = group(conn, task_id)
+    except LookupError:
+        return None
+    if root_id != task_id:
+        raise ValueError(f"Reroute parent task {root_id}; this report is a linked duplicate.")
+    if current['status'] == 'closed':
+        raise ValueError("Closed work must be reopened before rerouting.")
+    cancel_pending(conn, root_id, 'responsible_department_changed', reopen=True)
     with conn.cursor() as cur:
         cur.execute(
             "SELECT code FROM departments WHERE code = %s",
@@ -638,6 +664,10 @@ def reroute_task(
         task = cur.fetchone()
         if not task:
             return None
+        cur.execute("UPDATE tasks SET department_code=%s WHERE duplicate_of_task_id=%s", (department_code, task_id))
+        for member in members:
+            if member['id'] != task_id:
+                audit(conn, officer, 'duplicate_rerouted', 'task', str(member['id']), {'parent_task_id': task_id, 'department_code': department_code})
 
         cur.execute(
             """

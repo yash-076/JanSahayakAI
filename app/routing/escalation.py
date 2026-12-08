@@ -184,46 +184,5 @@ def refer_to_department(
 
 
 def close_task(conn: psycopg.Connection, task_id: int, actor: str = "system") -> dict[str, Any]:
-    """Close a task and close its parent grievance only when all sibling/assist tasks are closed."""
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE tasks
-            SET status = 'closed'
-            WHERE id = %s
-            RETURNING id, grievance_id, status
-            """,
-            (task_id,),
-        )
-        task = cur.fetchone()
-        if not task:
-            raise LookupError("Task not found")
-
-        cur.execute(
-            """
-            SELECT COUNT(*) AS remaining
-            FROM tasks
-            WHERE grievance_id = %s AND status != 'closed'
-            """,
-            (task["grievance_id"],),
-        )
-        remaining = int(cur.fetchone()["remaining"])
-        if remaining == 0:
-            cur.execute(
-                """
-                UPDATE grievances
-                SET status = 'closed', updated_at = now()
-                WHERE id = %s
-                """,
-                (task["grievance_id"],),
-            )
-
-    audit(
-        conn,
-        actor=actor,
-        action="task_closed",
-        entity="task",
-        entity_id=str(task_id),
-        detail={"parent_closed": remaining == 0},
-    )
-    return {"task_id": task_id, "status": "closed", "parent_closed": remaining == 0}
+    """Retained import guard: callers must use the two-party resolution workflow."""
+    raise ValueError("Direct closure is disabled. Request officer resolution, then citizen confirmation or the 48-hour deadline.")

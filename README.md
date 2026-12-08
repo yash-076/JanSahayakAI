@@ -186,3 +186,70 @@ Flood-related complaints can involve multiple desks: `power_fault` → ELEC and
 taxonomy. The default water desk handles flood-impact coordination in this demo;
 confirm jurisdiction before a real deployment. Existing reports need an audited
 referral to add newly recognized departmental work.
+
+### Duplicate reports and confirmed resolution
+
+New strong matches are linked to the earliest report. Each citizen keeps their
+reference; the officer queue collapses repeated work by default and shows the
+report count. The parent receives a capped frequency bonus and inherits the
+highest reported urgency. Officers can review a match in the case drawer and use
+**Link a duplicate complaint**, with an officer name and reason.
+
+To close work, enter the officer and action note, then select **Mark work resolved**.
+The original reporter confirms on `/citizen/track`; agreement closes the parent
+issue and all its duplicate issue tasks. Any linked reporter's disagreement
+reopens the group. Without an original-reporter response, the officer-approved
+request closes after 48 hours (the worker checks every minute while the backend
+is running). A new duplicate or changed work invalidates pending approval.
+Unrelated departmental tasks must still finish before their complaint closes.
+Evidence/AI assessments cannot independently close work.
+
+Apply migration009 with `.venv/bin/python -m db.migrate` before deploying the new
+backend. The worker starts independently of Twilio. Render must remain available
+for timely automatic closure; after downtime, overdue requests are processed on
+restart. Tracking displays the request and deadline; this change does not send
+external WhatsApp/SMS notifications. Demo actors and public tracking references
+are not production identity verification.
+
+Rollback-only PostgreSQL checks (use an isolated migrated demo database):
+
+```sh
+JANSAHAYAK_DB_TESTS=1 EMBEDDINGS=fake .venv/bin/python -m pytest tests/test_duplicate_resolution_database.py -q
+```
+
+### Admin geography and automatic root-cause review
+
+`/admin` now shows every registered complaint location: **× resolved**, **○
+unresolved**, with department colours and multicolour marks for coordinated
+complaints. A complaint is resolved only when all its departmental tasks are
+closed. Use map filters or the reference list to inspect overlapping reports.
+Missing coordinates are counted and disclosed; approximate pins are labelled.
+Charts show department workload, daily arrivals/closures and category demand.
+
+`/admin/patterns` is the RCA workspace. The first automatic run reviews the
+previous **45 days**; subsequent windows run every 45 days. Each report covers all
+registered references in its window, compares local department hotspots against
+the preceding 45 days, and retains evidence, AI hypotheses, priority components,
+inspection history and future-impact scenarios. Download the completed report as
+JSON. Manual previews preserve the automatic cadence.
+
+Default hotspots require **3 distinct complaint references within 500m of a
+reported anchor**, grouped by department. `RCA_RADIUS_M` (10–10000, default500)
+and `RCA_MIN_REPORTS` (2–100, default3) configure this. Approximate locations and
+unassigned departments contribute to totals but cannot form automatic hotspots.
+Duplicates count as reports; independent issue counts are shown separately.
+
+Recurring, reopened, critical or sufficiently unresolved hotspots create an
+internal district-authority inspection request. Existing active inspections in
+the same area are reused; admins can schedule, escalate to field audit, complete
+or dismiss an inspection with a named actor and note. This does not close citizen
+complaints or send external notifications. Cause hypotheses require field
+confirmation. Future impact uses an unchanged-reporting-rate baseline plus
+explicit intervention assumptions, not a validated forecast or measured benefit.
+
+Apply migration010 with `.venv/bin/python -m db.migrate` and restart the backend.
+The worker runs independently of Twilio, resumes missed windows after downtime,
+and recovers abandoned jobs after a five-minute lease. Scheduled failures retry
+after one hour. Backend uptime is required for timely scheduling. Provider
+failure yields a labelled rules-based summary rather than fabricated AI output.
+These demo admin APIs still need production authentication/authorization.

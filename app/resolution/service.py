@@ -1,7 +1,6 @@
 """Officer approval plus citizen confirmation, explicit disputes and a 48-hour deadline."""
 from datetime import datetime, timezone
 
-from psycopg.types.json import Jsonb
 from app.core.db import audit
 from app.intake.masking import mask_pii
 
@@ -108,6 +107,13 @@ def _close(conn, root_id, members, request, automatic=False):
     return {'outcome': 'approve', 'reasons': [reason], 'parent_task_id': root_id, 'closed_tasks': [item['id'] for item in members]}
 
 
+def approval_is_current(request, members, votes):
+    """A human approval survives only while every linked issue is awaiting a reply."""
+    return bool(request and request['status'] == 'pending' and members
+                and all(member['status'] == 'awaiting_verification' for member in members)
+                and not any(not vote['resolved'] for vote in votes))
+
+
 def record_citizen_response(conn, task_id, resolved):
     lock_workflow(conn)
     task, root_id, members = group(conn, task_id)
@@ -130,6 +136,9 @@ def record_citizen_response(conn, task_id, resolved):
         cur.execute('SELECT task_id, resolved FROM resolution_votes WHERE resolution_id = %s', (request['id'],))
         votes = list(cur.fetchall())
     audit(conn, 'citizen', 'resolution_response', 'task', str(task_id), {'resolution_id': request['id'], 'resolved': True})
+    if not approval_is_current(request, members, votes):
+        cancel_pending(conn, root_id, 'approval_invalidated', reopen=True)
+        return {'outcome': 'review', 'reasons': ['Work changed after officer approval. A fresh officer resolution is required.'], 'parent_task_id': root_id}
     if task_id == root_id and not any(not vote['resolved'] for vote in votes):
         return _close(conn, root_id, members, request)
     return {'outcome': 'review', 'reasons': ['Your confirmation is recorded. Awaiting the original reporter or the 48-hour deadline.'], 'parent_task_id': root_id}
@@ -151,7 +160,7 @@ def close_due(conn, now=None, limit=100):
         with conn.cursor() as cur:
             cur.execute('SELECT resolved FROM resolution_votes WHERE resolution_id = %s', (request['id'],))
             votes = list(cur.fetchall())
-        if any(member['status'] != 'awaiting_verification' for member in members) or any(not v['resolved'] for v in votes):
+        if not approval_is_current(request, members, votes):
             cancel_pending(conn, root_id, 'approval_invalidated', reopen=True)
             continue
         _close(conn, root_id, members, request, automatic=True)

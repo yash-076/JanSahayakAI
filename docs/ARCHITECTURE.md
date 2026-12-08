@@ -83,7 +83,7 @@ audit endpoints remain available. OpenAPI documentation: `/docs`.
 Transactions commit together or roll back. Session replies lock the session row.
 Workflow updates lock the task. Database triggers record closure timestamps and
 synchronize a parent complaint when a task is closed or reopened. Closing a
-cluster through the status API cannot bypass individual evidence verification.
+cluster through the status API cannot bypass officer approval and citizen verification or the 48-hour deadline.
 
 Provider failures become readable 503 responses, with CORS retained. Credentials
 and provider request details are not returned. Voice failures leave text intake
@@ -240,3 +240,133 @@ jurisdiction before production. Mapping updates preserve existing operator
 configuration. Existing complaint decisions are not retrospectively overwritten.
 The quality benchmark counts evidence-grounded supporting work through the same
 planning function used during complaint registration.
+
+## Duplicate parent work and two-party closure
+
+Migration009 adds `tasks.duplicate_of_task_id`, `resolution_requests`,
+`resolution_votes` and a resolution-worker heartbeat. Existing broad clusters
+remain related-issue suggestions; membership alone never authorizes cascading
+closure. Historical reports are preserved without automatic backfill or deletion.
+
+`app/duplicates/service.py` links new high-confidence tasks to an active root with
+the same category and responsible desk, a precise pin/landmark within 50 metres,
+cosine distance below 0.12 and a 14-day lookback. `DUPLICATE_RADIUS_M` and
+`DUPLICATE_MAX_DISTANCE` configure the strict thresholds. Approximate area/street
+matches require an officer's explicit review. Semantic similarity remains a
+heuristic that needs field evaluation. Manual merges require an officer/reason,
+retain all references and flatten both groups beneath the earliest grievance
+(created time, grievance ID, task ID). Closed work and separate issues within
+one complaint cannot be merged. A post-closure report starts fresh active work.
+
+`report_count` counts distinct grievances, including the original. Priority adds
+`min(report_count - 1, cluster_bonus_cap) * cluster_bonus_per_item`; the original
+also inherits the highest urgency and its shorter SLA. The officer queue hides
+children by default, while public tracking keeps each citizen's reference.
+
+- `POST /tasks/{id}/duplicate`: officer, note, parent_task_id. Selection does not
+  override the earliest-parent rule.
+- `GET /tasks/{id}/resolution`: canonical task/reference, frequency, approval,
+  citizen response and server deadline.
+- `POST /tasks/{parent}/officer-resolved`: officer and resolution note. Creates an
+  approval episode and sets all duplicate issue tasks to awaiting_verification.
+  Repeated requests preserve the original deadline.
+- Existing `POST /tasks/{id}/citizen-confirm`: a positive parent response after
+  officer approval closes the group. A child's positive response is recorded;
+  the parent reporter or deadline is still required. Any negative response,
+  including after closure, rejects approval and reopens all linked issue tasks.
+
+`app/resolution/worker.py` checks every minute, independently of Twilio. The
+48-hour clock starts at the database approval timestamp. A pending request closes
+only when due, all members remain awaiting_verification, and no response disputes
+the resolution. New duplicates, rerouting or progress changes cancel approval;
+a fresh officer action is necessary. Rerouting a parent updates its duplicate
+desks. Each closure/reopening is audited on every linked task, and the existing
+DB trigger closes a grievance only after all its independent tasks are closed.
+Photos/vision remain advisory; neither AI approval nor the legacy close helper
+can bypass the human workflow.
+
+Group membership and resolution decisions use a shared transaction advisory lock
+so merges, votes and timeouts serialize. This simple monolith policy trades
+throughput for consistency; replace it with ordered per-group locking for larger
+workloads. The worker has no provider calls and resumes overdue work after
+restart. A sleeping/free host can delay closure until it wakes. In-app tracking
+shows approval/deadline; no new external notification delivery is claimed.
+Production requires authenticated ownership for citizen votes and authorized
+staff actions; the current demo's self-reported identities do not provide that.
+
+## Admin geography and durable 45-day RCA
+
+`app/oversight` adds complaint-level map/summary APIs, deterministic spatial
+analysis, a durable job queue and a background RCA worker. Migration010 stores
+`rca_schedule`, `rca_runs`, `rca_findings`, `rca_inspections` and finding/inspection
+links. Existing one-off asset recurrence endpoints remain available.
+
+API boundaries:
+
+- `GET /admin/operations?days=0`: all registered complaint points plus aggregate
+  department/category/status/trend data. A positive days value selects a
+  registration cohort. Counts retain duplicate references and distinguish
+  multi-department reports; no raw complaint text is returned.
+- `GET /rootcause/periodic?run_id=...`: schedule heartbeat, latest 30 runs, selected
+  report, saved facts/hypotheses and linked inspection state.
+- `POST /rootcause/periodic/run`: enqueue a manual preview (202); an existing
+  active job is reused. Never shifts the automatic cadence.
+- `POST /rootcause/inspections/{id}`: explicit named-actor status/authority/note
+  and timezone-aware schedule. Actions are audited; complaint closure is untouched.
+
+The first scheduled window ends at migration initialization; its start is 45 days
+prior. Successful scheduled runs advance by exactly 45 days from that stored end.
+If several windows were missed, the worker processes consecutive windows until
+caught up. Manual reports independently review the 45 days before the request.
+Windows are `[start,end)`; the prior comparison window is also 45 days. Status is
+captured at analysis time, not reconstructed historical status. Historical daily
+charts anchor to the selected report's window and include partial boundary days.
+
+A transaction advisory lock plus a partial unique index allows one active job.
+Provider calls occur outside DB transactions and scheduling locks. Five-minute
+leases refresh as findings save; expired jobs fail without advancing the
+schedule. Old workers cannot write after losing their run state. Failed scheduled
+runs retry after one hour. Partial findings remain labelled under a failed run;
+a successful new run is a separate auditable report. A minute-scale sleeping host
+can delay jobs; this is an in-process monolith worker, not an external cron claim.
+
+Analysis loads every complaint/task row in the current and prior windows, then
+counts distinct grievance/department pairs. Duplicate canonical task IDs give a
+separate independent-issue count. A 3D Earth-centred grid limits spatial searches;
+Haversine distance verifies radius membership. Greedy disjoint hotspots require
+at least 3 precise references for one department, each within 500m of the displayed
+reported anchor. They cannot grow by chaining distant neighbours. Radius and
+minimum count are configurable. Small/unlocated/unassigned cohorts remain in
+summary counts; similarity of location alone does not establish a shared asset.
+Dense coincident points and large historical datasets still warrant DB-side
+aggregation, map tiling and a dedicated job runner before production scale.
+
+Inspection priority is a disclosed 0–100 heuristic: capped report frequency 30,
+unresolved share 30, critical share 20, and prior-window recurrence 20. An internal
+level 2 district inspection is requested for recurring groups (at least 3 previous
+reports), reopened/critical groups, at least 3 unresolved reports, or prior local
+inspection history. Active nearby inspections are reused across windows; recent
+history includes up to 20 records with active work first. This request is a stored
+work item, not an external notification or authenticated authority dispatch.
+
+Only masked summaries (up to 20 per hotspot) reach the existing structured model
+adapter; aggregate repair-status facts are explicitly not engineering repair
+records. Model confidence is self-rated, not calibrated accuracy. Provider failure
+uses a labelled, confidence-null rules-based hypothesis. Every qualifying hotspot
+is persisted, even if AI drafting is unavailable. Findings link back to all
+supporting complaint references and carry department, anchor, radius and previous
+cohort counts. Field inspections must establish any physical root cause.
+
+Future impact is a planning scenario: next 45-day report demand equals the
+observed 45-day count under unchanged reporting/conditions. Displayed 10/25/50%
+reductions and the interactive 0–100% slider are user assumptions. No causal
+attribution, affected-person estimate, financial saving or forecast accuracy is
+claimed. The JSON download retains report evidence and methodology.
+
+The admin dashboard uses crosses only for fully closed complaints, circles for
+unresolved ones, department colours and multi-colour markers for several desks.
+Map-only filters are labelled; the dashboard's period applies to its cohort and
+charts. Accessible reference/data tables supplement the map and charts. Current
+closure status can include the configured officer-approved timeout policy and is
+not independent proof of physical repair. Existing demo identity/authorization
+limits apply to the new endpoints as well.

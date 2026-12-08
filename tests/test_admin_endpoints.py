@@ -41,6 +41,8 @@ class _FakeAdminCursor:
                 "auto_routed": 18,
                 "sent_to_review": 2,
             }
+        elif "parent_work_orders" in q:
+            self._one = {"parent_work_orders": 18}
         elif "FROM tasks" in q and "unclustered_tasks" in q:
             self._one = {
                 "total_tasks": 22,
@@ -96,8 +98,8 @@ def test_stats_departments_and_audit(monkeypatch) -> None:
     data = r_stats.json()
     assert data["departments"][0]["reopen_rate_pct"] == 10.0
     assert data["departments"][0]["sla_adherence_pct"] == 80.0
-    assert data["impact"]["work_orders_after_clustering"] == 8
-    assert data["impact"]["duplicate_reduction_pct"] == 63.6
+    assert data["impact"]["work_orders_after_clustering"] == 18
+    assert data["impact"]["duplicate_reduction_pct"] == 18.2
 
     r_aud = client.get("/audit?entity=grievance&action=routed")
     assert r_aud.status_code == 200

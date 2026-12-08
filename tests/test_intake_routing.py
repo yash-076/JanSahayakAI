@@ -184,7 +184,9 @@ class _FakeCursor:
         elif q.startswith("SELECT code FROM departments"):
             code = params[0]
             self._one = {"code": code} if code in self._db.departments else None
-        elif q.startswith("UPDATE tasks SET department_code"):
+        elif q.startswith("SELECT id, grievance_id, urgency"):
+            self._one = next((dict(t) for t in self._db.tasks if t['id'] == params[0]), None)
+        elif q.startswith("UPDATE tasks SET department_code") and 'duplicate_of_task_id' not in q:
             dept, tid = params
             task = next((t for t in self._db.tasks if t["id"] == tid), None)
             if task:
@@ -427,3 +429,32 @@ def test_low_confidence_goes_to_review_queue_and_reroute(monkeypatch) -> None:
 
     assert client.get("/review-queue").json() == []
     assert any(a["action"] == "rerouted" and a["actor"] == "officer_1" for a in db.audit_log)
+
+
+def test_embeddings_finish_before_shared_workflow_lock(monkeypatch):
+    """Provider latency must not hold the lock used by votes and timeout closure."""
+    from app.routing import service
+    db = _FakeDB()
+    events = []
+    extraction = Extraction(issues=[Issue(category='water_supply', sub_type='outage', urgency='normal', summary='Water supply outage', confidence=.99)], language='en', overall_confidence=.99)
+    monkeypatch.setattr(service, 'extract', lambda *args, **kwargs: extraction)
+    original_embed = service.embed_text
+    original_lock = service.lock_workflow
+    original_cluster = service.assign_cluster
+    def embed(text):
+        assert 'lock' not in events
+        events.append('embedding')
+        return original_embed(text)
+    def lock(conn):
+        events.append('lock')
+        return original_lock(conn)
+    def cluster(conn, task_id, prepared_embedding=None):
+        assert 'lock' in events and prepared_embedding is not None
+        events.append('cluster')
+        return original_cluster(conn, task_id, prepared_embedding=prepared_embedding)
+    monkeypatch.setattr(service, 'embed_text', embed)
+    monkeypatch.setattr(service, 'lock_workflow', lock)
+    monkeypatch.setattr(service, 'assign_cluster', cluster)
+    with db.connect() as conn:
+        result = service.create_grievance(conn, 'Water supply outage', lat=26.45, lng=80.33)
+    assert result['tasks'] and events == ['embedding', 'lock', 'cluster']

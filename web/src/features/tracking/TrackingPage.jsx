@@ -21,6 +21,7 @@ export default function TrackSection() {
     [data, setData] = useState(null),
     [events, setEvents] = useState([]),
     [estimates, setEstimates] = useState({}),
+    [resolutions, setResolutions] = useState({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
@@ -35,6 +36,14 @@ export default function TrackSection() {
         api.timeline(result.public_id),
         ...result.tasks.map((task) => api.estimate(task.id)),
       ]);
+      const resolutionStates = await Promise.all(
+        result.tasks.map((task) => api.resolutionStatus(task.id)),
+      );
+      setResolutions(
+        Object.fromEntries(
+          result.tasks.map((task, index) => [task.id, resolutionStates[index]]),
+        ),
+      );
       setEvents(timeline);
       setEstimates(
         Object.fromEntries(
@@ -62,7 +71,7 @@ export default function TrackSection() {
       setNotice(
         resolved
           ? t(
-              `Your confirmation was recorded. Verification outcome: ${response.outcome}.`,
+              response.reasons?.join(" ") || "Your confirmation was recorded.",
               `पुष्टि दर्ज हुई। सत्यापन परिणाम: ${response.outcome}।`,
             )
           : t(
@@ -180,6 +189,7 @@ export default function TrackSection() {
             </section>
             {data.tasks.map((task) => {
               const estimate = estimates[task.id];
+              const resolution = resolutions[task.id];
               return (
                 <section className="panel" key={task.id}>
                   <div className="panel-heading">
@@ -192,6 +202,72 @@ export default function TrackSection() {
                     <Status value={task.status} />
                   </div>
                   <p>{task.summary}</p>
+                  {resolution?.report_count > 1 && (
+                    <Notice>
+                      <strong>
+                        {resolution.report_count}{" "}
+                        {t(
+                          "reports linked to this issue",
+                          "शिकायतें इस समस्या से जुड़ी हैं",
+                        )}
+                      </strong>
+                      {resolution.is_duplicate && (
+                        <p>
+                          {t("Parent complaint", "मूल शिकायत")}:{" "}
+                          <a
+                            href={`/citizen/track?id=${encodeURIComponent(resolution.parent_public_id)}`}
+                          >
+                            {resolution.parent_public_id}
+                          </a>
+                          .{" "}
+                          {t(
+                            "Your reference remains valid. The parent reporter’s agreement closes the group; you can dispute if the issue remains.",
+                            "आपकी आईडी मान्य रहेगी। मूल शिकायतकर्ता की सहमति से समूह बंद होगा; समस्या बाकी हो तो असहमति दर्ज करें।",
+                          )}
+                        </p>
+                      )}
+                    </Notice>
+                  )}
+                  {resolution?.request && (
+                    <div className="estimate-box">
+                      <Icon name="clock" />
+                      <div>
+                        <strong>
+                          {t("Resolution request", "समाधान की पुष्टि")} ·{" "}
+                          {humanize(resolution.request.status)}
+                        </strong>
+                        <p>{resolution.request.note}</p>
+                        <small>
+                          {t(
+                            "Officer marked resolved",
+                            "अधिकारी ने हल हुआ बताया",
+                          )}
+                          : {dateTime(resolution.request.opened_at)}
+                        </small>
+                        {resolution.can_confirm && (
+                          <p>
+                            {t("Please verify before", "इससे पहले पुष्टि करें")}:{" "}
+                            {dateTime(resolution.request.due_at)}.{" "}
+                            {t(
+                              "If there is no reply, this issue and its duplicates will close automatically after 48 hours.",
+                              "जवाब न मिलने पर 48 घंटे बाद यह समस्या और दोहराई शिकायतें स्वतः बंद होंगी।",
+                            )}
+                          </p>
+                        )}
+                        {resolution.request.closure_reason && (
+                          <p>{humanize(resolution.request.closure_reason)}</p>
+                        )}
+                        {resolution.citizen_response && (
+                          <p>
+                            {t("Your response", "आपका जवाब")}:{" "}
+                            {resolution.citizen_response.resolved
+                              ? t("Resolved", "हल हो गई")
+                              : t("Unresolved", "हल नहीं हुई")}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <Badge>
                     {task.related_task_id
                       ? t("Supporting department", "सहयोगी विभाग")
@@ -258,7 +334,7 @@ export default function TrackSection() {
                       {task.status !== "closed" && (
                         <button
                           className="btn btn-primary"
-                          disabled={busy}
+                          disabled={busy || !resolution?.can_confirm}
                           onClick={() => confirm(task.id, true)}
                         >
                           <Icon name="check" size={16} />
@@ -277,8 +353,8 @@ export default function TrackSection() {
                     </div>
                     <small>
                       {t(
-                        "Closure also depends on the available verification evidence.",
-                        "शिकायत बंद करने के लिए उपलब्ध सत्यापन साक्ष्य भी देखे जाते हैं।",
+                        "An officer must first mark the work resolved. Confirm if fixed, or dispute to reopen every linked duplicate. Other departmental issues must be resolved separately.",
+                        "पहले अधिकारी कार्य हल हुआ चिह्नित करेंगे। हल होने पर पुष्टि करें; असहमति पर सभी जुड़े दोहराव दोबारा खुलेंगे। अन्य विभागों की समस्याएं अलग हल होंगी।",
                       )}
                     </small>
                   </div>

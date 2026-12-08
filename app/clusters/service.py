@@ -10,7 +10,7 @@ from app.core.db import audit
 from app.routing.priority import recompute_priority
 
 
-def assign_cluster(conn: psycopg.Connection, task_id: int) -> dict[str, Any]:
+def assign_cluster(conn: psycopg.Connection, task_id: int, prepared_embedding: list[float] | None = None) -> dict[str, Any]:
     """Embed task text, find geo-semantic duplicates, link into a cluster, and refresh priorities."""
     with conn.cursor() as cur:
         cur.execute(
@@ -32,7 +32,7 @@ def assign_cluster(conn: psycopg.Connection, task_id: int) -> dict[str, Any]:
 
         if not task["has_embedding"]:
             text_to_embed = f"{task['category']}: {task['summary'] or ''}".strip()
-            vec_str = format_vector(embed_text(text_to_embed))
+            vec_str = format_vector(prepared_embedding if prepared_embedding is not None else embed_text(text_to_embed))
             cur.execute(
                 "UPDATE tasks SET embedding = %s::vector WHERE id = %s",
                 (vec_str, task_id),
@@ -235,8 +235,14 @@ def update_cluster_status(
 ) -> dict[str, Any] | None:
     """Propagate a cluster's work-order status to all linked tasks and log one audit entry."""
     if status == "closed":
-        raise ValueError("Close each task through evidence verification and citizen confirmation before closing a cluster.")
+        raise ValueError("Close parent work through officer approval and citizen verification or its 48-hour deadline before closing a cluster.")
+    from app.resolution.service import lock_workflow, cancel_pending
+    lock_workflow(conn)
     with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT COALESCE(duplicate_of_task_id,id) AS root_id FROM tasks WHERE cluster_id=%s AND status != 'closed'", (cluster_id,))
+        roots = list(cur.fetchall())
+        for root in roots:
+            cancel_pending(conn, root['root_id'], 'cluster_progress_changed', reopen=True)
         cur.execute(
             "UPDATE clusters SET status = %s WHERE id = %s RETURNING id, status",
             (status, cluster_id),

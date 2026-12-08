@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 from app.main import app
@@ -441,14 +443,10 @@ def test_manual_escalate_referral_and_endpoints(monkeypatch) -> None:
     assert "Assist request:" in assist["summary"]
     assert t_orig["status"] == "open"
 
-    # Parent closes only when BOTH original and assist task are closed
-    c1 = close_task(conn, t_orig["id"], actor="officer:ravi")
-    assert c1["parent_closed"] is False
+    # Legacy direct closure cannot bypass the officer/citizen workflow.
+    with pytest.raises(ValueError, match="Direct closure is disabled"):
+        close_task(conn, t_orig["id"], actor="officer:ravi")
     assert db.grievances[0]["status"] == "open"
-
-    c2 = close_task(conn, assist["id"], actor="officer:water_1")
-    assert c2["parent_closed"] is True
-    assert db.grievances[0]["status"] == "closed"
 
     # Check GET /tasks, GET /tasks/{id}, GET /tasks/{id}/escalations, GET /escalated
     assert client.get("/tasks").status_code == 200
@@ -490,8 +488,9 @@ def test_multi_department_referrals_and_selected_authority(monkeypatch):
         assert client.post(f"/tasks/{original['id']}/escalate", json={"officer":"district_officer", "reason":"No downgrade", "target_level":level}).status_code == 400
     assert any(event["action"] == "referral_reused" for event in db.audit_log)
     conn = _FakePrioConn(db)
-    assert not close_task(conn, original["id"], "test")["parent_closed"]
-    for index, task in enumerate(data["tasks"]):
-        assert close_task(conn, task["id"], "test")["parent_closed"] == (index == 1)
+    with pytest.raises(ValueError, match="Direct closure is disabled"):
+        close_task(conn, original["id"], "test")
+    assert db.grievances[0]["status"] == "open"
+    original["status"] = "closed"  # Construct a closed fixture; never call legacy closure.
     assert client.post(f"/tasks/{original['id']}/escalate", json={"officer":"district_officer", "reason":"Already closed", "target_level":3}).status_code == 400
     assert client.post(f"/tasks/{original['id']}/refer-many", json=payload).status_code == 400

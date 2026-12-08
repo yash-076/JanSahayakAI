@@ -64,6 +64,8 @@ class Settings(BaseModel):
     verify_radius_m: float = float(os.getenv("VERIFY_RADIUS_M", "100"))
     max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(5 * 1024 * 1024)))
     uploads_dir: str = os.getenv("UPLOADS_DIR", "uploads")
+    rca_radius_m: float = Field(default=float(os.getenv("RCA_RADIUS_M", "500")), ge=10, le=10000)
+    rca_min_reports: int = Field(default=int(os.getenv("RCA_MIN_REPORTS", "3")), ge=2, le=100)
     rc_radius_m: float = float(os.getenv("RC_RADIUS_M", "150"))
     rc_window_days: int = int(os.getenv("RC_WINDOW_DAYS", "45"))
     rc_weights: dict[str, float] = Field(

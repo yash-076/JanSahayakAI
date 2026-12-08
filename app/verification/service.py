@@ -159,6 +159,11 @@ def _apply_outcome(
     actor: str,
 ) -> dict[str, Any]:
     """Persist verification row, update task/parent status, and write audit_log."""
+    if actor != "citizen" and outcome == "reopen":
+        # A photo assessment can contain an old citizen signal. Only a fresh
+        # explicit citizen response may reject the current approval episode.
+        outcome = "review"
+        reasons = [*reasons, "Evidence requires review; current closure decisions use the officer/citizen workflow."]
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -186,6 +191,8 @@ def _apply_outcome(
         if outcome == "approve":
             pass
         elif outcome == "reopen":
+            from app.resolution.service import cancel_pending
+            cancel_pending(conn, task_id, "verification_flag_requires_fresh_officer_review", reopen=True)
             cur.execute(
                 """
                 UPDATE tasks

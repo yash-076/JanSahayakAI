@@ -17,7 +17,14 @@ import {
   dateTime,
   humanize,
 } from "../../components/UI";
+import AdminOverview from "./AdminOverview";
+import PeriodicRCA from "./PeriodicRCA";
 export default function Admin({ initialTab = "overview" }) {
+  if (initialTab === "overview") return <AdminOverview />;
+  if (initialTab === "rootcause") return <PeriodicRCA />;
+  return <LegacyAdmin initialTab={initialTab} />;
+}
+function LegacyAdmin({ initialTab }) {
   const navigate = useNavigate();
   const { t } = useLang();
   const [tab] = useState(initialTab),
@@ -127,7 +134,7 @@ export default function Admin({ initialTab = "overview" }) {
         {[
           ["overview", t("Overview", "सारांश")],
           ["clusters", t("Related complaints", "संबंधित शिकायतें")],
-          ["rootcause", t("Recurrence alerts", "बार-बार की समस्याएं")],
+          ["rootcause", t("Root-cause analysis", "मूल कारण विश्लेषण")],
           ["audit", t("Audit trail", "ऑडिट रिकॉर्ड")],
         ].map(([value, label]) => (
           <button

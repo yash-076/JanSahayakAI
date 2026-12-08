@@ -18,9 +18,12 @@ export default function TaskDetail({
   onUpdate,
   departments,
   onSelectTask,
+  parentCandidates = [],
 }) {
   const { t } = useLang();
   const [task, setTask] = useState(null),
+    [resolution, setResolution] = useState(null),
+    [duplicateTarget, setDuplicateTarget] = useState(""),
     [complaint, setComplaint] = useState(null),
     [selectedDepartments, setSelectedDepartments] = useState([]),
     [targetLevel, setTargetLevel] = useState(1),
@@ -40,12 +43,13 @@ export default function TaskDetail({
     [file, setFile] = useState(null),
     [kind, setKind] = useState("after");
   const load = async () => {
-    const [a, b, c, d, e] = await Promise.all([
+    const [a, b, c, d, e, f] = await Promise.all([
       api.getTask(id),
       api.workflow(id),
       api.estimate(id),
       api.getVerification(id),
       api.getTaskEscalations(id),
+      api.resolutionStatus(id),
     ]);
     setComplaint(await api.getGrievance(a.public_id));
     setSelectedDepartments([]);
@@ -54,6 +58,7 @@ export default function TaskDetail({
     setEstimate(c);
     setVerification(d);
     setHistory(e);
+    setResolution(f);
     setAssignee(b.assigned_to || "");
     setDepartment(a.department || departments[0]?.code || "");
     setStatus(
@@ -119,6 +124,48 @@ export default function TaskDetail({
               label={task.location_text}
               district={task.district}
             />
+          </div>
+          <div className="detail-section">
+            <h3>{t("Reports & resolution", "शिकायतें और समाधान")}</h3>
+            <Badge tone="amber">
+              {resolution?.report_count || 1}{" "}
+              {t("reports of this issue", "इस समस्या की शिकायतें")}
+            </Badge>
+            {resolution?.is_duplicate && (
+              <Notice>
+                {t("Duplicate linked to", "दोहराई शिकायत का मूल")}{" "}
+                {resolution.parent_public_id}.{" "}
+                <button
+                  className="btn btn-outline btn-sm"
+                  onClick={() => onSelectTask?.(resolution.root_task_id)}
+                >
+                  {t("Open parent work", "मूल कार्य खोलें")}
+                </button>
+              </Notice>
+            )}
+            {resolution?.request && (
+              <div className="estimate-box">
+                <div>
+                  <strong>{humanize(resolution.request.status)}</strong>
+                  <p>{resolution.request.note}</p>
+                  <small>
+                    {t("Officer approval", "अधिकारी की पुष्टि")}:{" "}
+                    {dateTime(resolution.request.opened_at)} ·{" "}
+                    {t("Citizen reply deadline", "नागरिक जवाब की समय सीमा")}:{" "}
+                    {dateTime(resolution.request.due_at)}
+                  </small>
+                  {resolution.request.closure_reason && (
+                    <p>{humanize(resolution.request.closure_reason)}</p>
+                  )}
+                </div>
+              </div>
+            )}
+            <p className="caption">
+              {t(
+                "Mark the parent work resolved after completing it. Citizen agreement closes every duplicate; no reply within 48 hours closes it automatically. Any linked reporter can dispute and reopen the group. Separate departmental work remains independent.",
+                "काम पूरा होने पर मूल कार्य को हल हुआ चिह्नित करें। नागरिक की सहमति से सभी दोहराई शिकायतें बंद होंगी; 48 घंटे में जवाब न मिलने पर स्वतः बंद होंगी। किसी जुड़े शिकायतकर्ता की असहमति पर समूह दोबारा खुलेगा। अन्य विभागों के कार्य अलग रहेंगे।",
+              )}
+            </p>
           </div>
           <div className="task-facts">
             <div>
@@ -284,17 +331,102 @@ export default function TaskDetail({
               </label>
               <button
                 className="btn btn-primary"
-                disabled={busy || task.status === "closed"}
+                disabled={
+                  busy || task.status === "closed" || resolution?.is_duplicate
+                }
               >
                 {t("Save progress", "प्रगति दर्ज करें")}
               </button>
             </form>
+            <button
+              className="btn btn-primary"
+              disabled={
+                busy ||
+                task.status === "closed" ||
+                resolution?.is_duplicate ||
+                resolution?.can_confirm ||
+                !officer.trim() ||
+                !note.trim()
+              }
+              onClick={() =>
+                action(
+                  () => api.officerResolved(id, { officer, note }),
+                  t(
+                    "Work marked resolved. The 48-hour citizen response window has started.",
+                    "कार्य हल हुआ चिह्नित। नागरिक की पुष्टि के लिए 48 घंटे शुरू।",
+                  ),
+                )
+              }
+            >
+              {t(
+                "Mark work resolved · request citizen confirmation",
+                "कार्य हल हुआ · नागरिक पुष्टि मांगें",
+              )}
+            </button>
             <p className="caption">
               {t(
-                "Closure is handled through evidence verification and citizen confirmation.",
-                "साक्ष्य सत्यापन और नागरिक पुष्टि के बाद शिकायत बंद होती है।",
+                "Use the officer and action note fields above. Evidence assessments support review; they cannot close work on their own.",
+                "ऊपर अधिकारी और कार्रवाई का विवरण भरें। साक्ष्य समीक्षा में मदद करते हैं; वे अकेले कार्य बंद नहीं करते।",
               )}
             </p>
+            {!resolution?.is_duplicate && task.status !== "closed" && (
+              <div className="detail-section">
+                <h3>{t("Link a duplicate complaint", "दोहराई शिकायत जोड़ें")}</h3>
+                <p className="caption">
+                  {t(
+                    "Choose the same incident after checking its location and description. The earliest report becomes the parent; references are retained. Use the action note to explain the match.",
+                    "स्थान और विवरण जांचकर इसी घटना की शिकायत चुनें। सबसे पहली शिकायत मूल बनेगी; सभी आईडी रहेंगी। कार्रवाई के विवरण में कारण लिखें।",
+                  )}
+                </p>
+                <label className="field-label">
+                  {t("Matching report", "मिलती शिकायत")}
+                  <select
+                    value={duplicateTarget}
+                    onChange={(e) => setDuplicateTarget(e.target.value)}
+                  >
+                    <option value="">
+                      {t("Select a matching complaint", "मिलती शिकायत चुनें")}
+                    </option>
+                    {parentCandidates
+                      .filter(
+                        (item) =>
+                          item.id !== id &&
+                          item.grievance_id !== task.grievance_id &&
+                          item.category === task.category &&
+                          item.department === task.department &&
+                          item.status !== "closed",
+                      )
+                      .map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.public_id}-{item.suffix} · {item.summary}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <button
+                  className="btn btn-outline"
+                  disabled={
+                    busy || !duplicateTarget || !officer.trim() || !note.trim()
+                  }
+                  onClick={() =>
+                    action(
+                      () =>
+                        api.markDuplicate(id, {
+                          parent_task_id: Number(duplicateTarget),
+                          officer,
+                          note,
+                        }),
+                      t(
+                        "Duplicate linked to the earliest report.",
+                        "दोहराई शिकायत सबसे पहली शिकायत से जुड़ गई।",
+                      ),
+                    )
+                  }
+                >
+                  {t("Confirm duplicate", "दोहराव की पुष्टि करें")}
+                </button>
+              </div>
+            )}
           </div>
           <div className="detail-section">
             <h3>
