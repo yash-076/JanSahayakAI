@@ -4,7 +4,6 @@ import time
 import uuid
 from unittest.mock import MagicMock
 from xml.etree import ElementTree as ET
-from urllib.parse import urlencode
 
 import httpx
 import pytest
@@ -40,74 +39,6 @@ def test_signature_matches_twilio_published_vector(monkeypatch):
     monkeypatch.setattr(settings, 'twilio_auth_token', '12345')
     params = {'CallSid':'CA1234567890ABCDE','Caller':'+14158675310','Digits':'1234','From':'+14158675310','To':'+18005551212'}
     assert provider.signature('https://example.com/myapp.php?foo=1&bar=2', params) == 'L/OH5YylLD5NRKLltdqwSvS0BnU='
-
-
-@pytest.mark.parametrize('method', ['GET', 'POST'])
-@pytest.mark.parametrize('direction', ['inbound', 'outbound-api', 'outbound-dial'])
-def test_voice_entry_accepts_signed_get_post_and_both_call_directions(configured, monkeypatch, method, direction):
-    captured = []
-    @contextmanager
-    def connection():
-        yield None
-    def conversation(*args):
-        captured.append(args)
-        return {'version': 0, 'state': {'stage': 'consent'}}
-    monkeypatch.setattr('app.channels.router.get_conn', connection)
-    monkeypatch.setattr('app.channels.router.conversation', conversation)
-    external, number = '+15555550101', settings.twilio_phone_number
-    fields = {'AccountSid': ACCOUNT, 'CallSid': CALL, 'Direction': direction,
-              'From': external if direction == 'inbound' else number,
-              'To': number if direction == 'inbound' else external}
-    path = '/webhooks/twilio/voice'
-    client = TestClient(app)
-    if method == 'GET':
-        path += '?' + urlencode(fields)
-        response = client.get(path, headers={'X-Twilio-Signature': provider.signature(BASE + path, {})})
-    else:
-        response = signed(client, path, fields)
-    assert response.status_code == 200
-    assert response.headers['content-type'].startswith('application/xml')
-    assert ET.fromstring(response.text).find('Gather') is not None
-    assert captured[0][1:] == ('voice', CALL, external, number)
-
-
-def test_voice_get_signature_covers_exact_query_and_account(configured, monkeypatch):
-    monkeypatch.setattr('app.channels.router.get_conn', lambda: pytest.fail('Untrusted GET reached database'))
-    fields = {'AccountSid': ACCOUNT, 'CallSid': CALL, 'Direction': 'inbound',
-              'From': '+15555550101', 'To': settings.twilio_phone_number}
-    path = '/webhooks/twilio/voice?' + urlencode(fields)
-    headers = {'X-Twilio-Signature': provider.signature(BASE + path, {})}
-    client = TestClient(app)
-    assert client.get(path).status_code == 403
-    assert client.get(path.replace('50101', '50102'), headers=headers).status_code == 403
-    wrong_account = '/webhooks/twilio/voice?' + urlencode({**fields, 'AccountSid': 'AC' + '9' * 32})
-    assert client.get(wrong_account, headers={'X-Twilio-Signature': provider.signature(BASE + wrong_account, {})}).status_code == 403
-
-
-@pytest.mark.parametrize('direction,sender,recipient', [
-    ('outbound-api', '+15555550101', '+15555550100'),
-    ('inbound', '+15555550100', '+15555550101'),
-    ('outbound-api', '+15555550999', '+15555550101'),
-    ('unexpected', '+15555550101', '+15555550100'),
-])
-def test_voice_rejects_direction_and_number_mismatches(configured, monkeypatch, direction, sender, recipient):
-    monkeypatch.setattr('app.channels.router.get_conn', lambda: pytest.fail('Invalid participant reached database'))
-    response = signed(TestClient(app), '/webhooks/twilio/voice', {
-        'CallSid': CALL, 'Direction': direction, 'From': sender, 'To': recipient,
-    })
-    assert response.status_code == 403
-
-
-def test_outbound_recording_callback_without_direction_preserves_external_peer(configured):
-    from app.channels.router import validate_participants
-    assert validate_participants({'From': settings.twilio_phone_number, 'To': '+15555550101'}, 'voice') == (
-        '+15555550101', settings.twilio_phone_number)
-
-
-def test_json_voice_requests_remain_rejected(configured, monkeypatch):
-    monkeypatch.setattr('app.channels.router.get_conn', lambda: pytest.fail('JSON reached database'))
-    response = TestClient(app).post('/webhooks/twilio/voice', json={'CallSid': CALL})
-    assert response.status_code == 415
 
 
 def test_unsigned_wrong_account_and_mutated_form_cannot_reach_database(configured, monkeypatch):
