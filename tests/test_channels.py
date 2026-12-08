@@ -145,7 +145,7 @@ def test_photo_requires_confirmed_draft_and_can_be_corrected(monkeypatch):
     assert 'footpath' in state['draft'] and 'Road surface damaged' not in state['draft']
 
 
-@pytest.mark.parametrize('mode,expected',[('twilio_whatsapp','whatsapp'),('twilio_voice','phone_call')])
+@pytest.mark.parametrize('mode,expected',[('twilio_whatsapp','whatsapp'),('twilio_voice','phone_call'),('telegram','telegram')])
 def test_shared_pipeline_preserves_channel_provenance(monkeypatch,mode,expected):
     captured={}
     monkeypatch.setattr(sessions,'create_grievance',lambda conn,**kw:captured.update(kw) or {'public_id':'JS-TEST','tasks':[],'needs_review':False})

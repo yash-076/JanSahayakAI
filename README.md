@@ -130,7 +130,8 @@ in `app/intelligence`, alongside the existing domain modules.
 See [architecture and production limits](docs/ARCHITECTURE.md),
 [the live demo script](docs/DEMO_SCRIPT.md), and
 [submission requirements and judging evidence](docs/HACKATHON_SUBMISSION.md).
-This local workspace uses demo roles rather than production authentication.
+Citizen tracking requires a Telegram-issued website session; officer/admin APIs
+require a separate staff session. See the private tracking setup below.
 Awadhi field accuracy requires consented, independently transcribed recordings.
 
 ## Automatic issue-location lookup
@@ -168,8 +169,8 @@ See [Sarvam's language-code reference](https://docs.sarvam.ai/api/api-guides-tut
 The three portals have separate layouts and navigation. Citizen services use a
 public header; officers use the blue case workspace; admins use the purple
 oversight workspace. `/track?id=...` and `/quality` still redirect to their new
-locations, preserving query parameters. Portal selection is a demo interface
-switch; it does not implement authentication or restrict API access.
+locations, preserving query parameters. Portal selection controls navigation. Server-side sessions and complaint ownership
+checks enforce access independently of the selected portal.
 
 ## Twilio intake channels
 
@@ -216,8 +217,8 @@ Apply migration009 with `.venv/bin/python -m db.migrate` before deploying the ne
 backend. The worker starts independently of Twilio. Render must remain available
 for timely automatic closure; after downtime, overdue requests are processed on
 restart. Tracking displays the request and deadline; this change does not send
-external WhatsApp/SMS notifications. Demo actors and public tracking references
-are not production identity verification.
+external WhatsApp/SMS notifications. Tracking references do not grant access: citizen ownership and staff sessions
+are checked on the server.
 
 Rollback-only PostgreSQL checks (use an isolated migrated demo database):
 
@@ -260,4 +261,20 @@ The worker runs independently of Twilio, resumes missed windows after downtime,
 and recovers abandoned jobs after a five-minute lease. Scheduled failures retry
 after one hour. Backend uptime is required for timely scheduling. Provider
 failure yields a labelled rules-based summary rather than fabricated AI output.
-These demo admin APIs still need production authentication/authorization.
+These admin APIs require staff sign-in with the server-configured access key.
+
+## Telegram complaint bot
+
+Direct Telegram Bot API integration supports private text, voice notes, photos and
+confirmed issue locations through the existing complaint workflow. Polling works
+on a local backend without a public webhook URL. See
+[Telegram setup](docs/TELEGRAM_SETUP.md) to create a bot with BotFather, configure
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_ENABLED`, migrate, and start the backend.
+
+### Private citizen tracking
+
+Citizen pages now require a one-use code from the Telegram bot's `/login`
+command. `/mycomplaints` and `/track JS-1000` scope results to that Telegram
+account; website submissions use the same identity. Apply migration 013 and
+restart the API. Officer/admin portals require `STAFF_ACCESS_KEY` in the backend
+server environment. See [private tracking setup](docs/TELEGRAM_SETUP.md#private-tracking-on-telegram-and-the-website).

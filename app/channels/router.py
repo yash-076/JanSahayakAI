@@ -18,6 +18,23 @@ from app.channels.voice import consent_twiml, render_voice, waiting_twiml
 router = APIRouter()
 
 
+@router.get("/channels/telegram/status")
+def telegram_status():
+    from app.channels.telegram import ready
+    result = {"enabled": settings.telegram_enabled, "configured": ready(), "poller_healthy": False, "worker_healthy": False}
+    if not ready():
+        return result
+    try:
+        with get_conn() as conn, conn.cursor() as cur:
+            cur.execute("SELECT EXISTS(SELECT 1 FROM channel_worker_health WHERE name = 'telegram_poll' AND last_seen_at > now() - interval '120 seconds') AS healthy")
+            result["poller_healthy"] = cur.fetchone()["healthy"]
+            cur.execute("SELECT EXISTS(SELECT 1 FROM channel_worker_health WHERE name = 'intake' AND last_seen_at > now() - interval '120 seconds') AS healthy")
+            result["worker_healthy"] = cur.fetchone()["healthy"]
+    except Exception:
+        result["database_ready"] = False
+    return result
+
+
 def twiml(content='<Response/>'):
     return Response(content, media_type="application/xml", headers={"Cache-Control": "no-store"})
 
@@ -200,7 +217,7 @@ def channel_status():
         return result
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            cur.execute("SELECT EXISTS(SELECT 1 FROM channel_worker_health WHERE last_seen_at > now() - interval '120 seconds') AS healthy")
+            cur.execute("SELECT EXISTS(SELECT 1 FROM channel_worker_health WHERE name = 'intake' AND last_seen_at > now() - interval '120 seconds') AS healthy")
             result["worker_healthy"] = cur.fetchone()["healthy"]
             cur.execute("SELECT status, count(*) AS count FROM channel_events GROUP BY status")
             result["queue"] = {row["status"]: row["count"] for row in cur.fetchall()}

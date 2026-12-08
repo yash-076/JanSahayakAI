@@ -13,15 +13,23 @@ from app.intake.masking import mask_pii
 from app.channels.provider import send_whatsapp, readiness
 from app.channels.service import advance, tr
 from app.channels.store import save_state
+from app.channels import telegram
+from app.access.service import identity
+from app.access.tracking import bot_command
 
 log = logging.getLogger(__name__)
 
 
+def active_channels():
+    config = readiness()
+    return (["whatsapp"] if config["whatsapp_ready"] else []) + (["voice"] if config["voice_ready"] else []) + (["telegram"] if telegram.ready() else [])
+
+
 def _outbox(conn, conv, event_id, body):
     with conn.cursor() as cur:
-        cur.execute("""INSERT INTO channel_outbox(id, conversation_id, event_id, body)
-            VALUES (%s, %s, %s, %s) ON CONFLICT(event_id) DO NOTHING""",
-            (uuid.uuid4(), conv["id"], event_id, body[:1500]))
+        cur.execute("""INSERT INTO channel_outbox(id, conversation_id, event_id, body, status)
+            VALUES (%s, %s, %s, %s, %s) ON CONFLICT(event_id) DO NOTHING""",
+            (uuid.uuid4(), conv["id"], event_id, body[:1500], "telegram_pending" if conv["channel"] == "telegram" else "pending"))
 
 
 def _persist(conn, conv, event, state):
@@ -42,7 +50,7 @@ def _persist(conn, conv, event, state):
         if audio:
             cur.execute("INSERT INTO channel_audio(id, conversation_id, version, audio) VALUES (%s, %s, %s, %s)", (state["audio_id"], conv["id"], version, audio))
         cur.execute("UPDATE channel_events SET status = 'processed', processed_at = now(), attempts = attempts + 1 WHERE id = %s", (event["id"],))
-    if conv["channel"] == "whatsapp":
+    if conv["channel"] in {"whatsapp", "telegram"}:
         _outbox(conn, conv, event["id"], state["prompt"])
     if not conv["state"].get("consented") and state.get("consented"):
         audit(conn, "citizen", "channel_consent", "channel_conversation", str(conv["id"]), {"channel": conv["channel"], "dialect": state.get("language")})
@@ -54,21 +62,29 @@ def process_one() -> bool:
     """Hold only this conversation; intake, event completion and reply commit together."""
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("""SELECT e.id, e.kind, e.turn, e.payload, e.attempts,
-                   c.id AS conversation_id, c.channel, c.state, c.version
+                   c.id AS conversation_id, c.channel, c.state, c.version, c.sender, c.peer
             FROM channel_events e JOIN channel_conversations c ON c.id = e.conversation_id
-            WHERE e.status = 'queued' AND e.available_at <= now()
-              AND NOT EXISTS (SELECT 1 FROM channel_events earlier WHERE earlier.conversation_id = e.conversation_id AND earlier.id < e.id AND earlier.status = 'queued')
-            ORDER BY e.id LIMIT 1 FOR NO KEY UPDATE OF e, c SKIP LOCKED""")
+            WHERE ((c.channel = 'telegram' AND e.status = 'telegram_queued') OR (c.channel <> 'telegram' AND e.status = 'queued')) AND e.available_at <= now()
+              AND c.channel = ANY(%s) AND (c.channel <> 'telegram' OR c.sender = %s)
+              AND NOT EXISTS (SELECT 1 FROM channel_events earlier WHERE earlier.conversation_id = e.conversation_id AND earlier.id < e.id AND earlier.status IN ('queued', 'telegram_queued'))
+            ORDER BY e.id LIMIT 1 FOR NO KEY UPDATE OF e, c SKIP LOCKED""", (active_channels(), telegram.bot_id()))
         event = cur.fetchone()
         if not event:
             return False
-        conv = {"id": event["conversation_id"], "channel": event["channel"], "state": event["state"], "version": event["version"]}
+        conv = {"id": event["conversation_id"], "channel": event["channel"], "state": event["state"], "version": event["version"], "sender": event["sender"], "peer": event["peer"]}
         if conv["channel"] == "voice" and (event["turn"] != conv["version"] or not conv["state"].get("consented")):
             cur.execute("UPDATE channel_events SET status = 'ignored', processed_at = now() WHERE id = %s", (event["id"],))
             return True
         try:
             with conn.transaction():  # Savepoint rolls back partial registration before retrying.
-                state = advance(conn, conv["state"], conv["channel"], event["payload"], event["kind"])
+                actor = {"role":"citizen", "bot_id":conv["sender"], "peer":conv["peer"]} if conv["channel"] == "telegram" else None
+                token = identity.set(actor)
+                try:
+                    state = bot_command(conn, conv, event["payload"]) if actor else None
+                    if state is None:
+                        state = advance(conn, conv["state"], conv["channel"], event["payload"], event["kind"])
+                finally:
+                    identity.reset(token)
                 _persist(conn, conv, event, state)
         except Exception as exc:
             attempts = event["attempts"] + 1
@@ -77,13 +93,15 @@ def process_one() -> bool:
             log.warning("Channel event %s failed: %s", event["id"], type(exc).__name__)
             cur.execute("""UPDATE channel_events SET status = %s, attempts = %s, error_code = %s,
                 available_at = now() + (%s * interval '1 second') WHERE id = %s""",
-                ("failed" if terminal else "queued", attempts, type(exc).__name__, attempts * 10, event["id"]))
+                ("failed" if terminal else ("telegram_queued" if conv["channel"] == "telegram" else "queued"), attempts, type(exc).__name__, attempts * 10, event["id"]))
             if terminal:
                 state = dict(conv["state"])
                 state.pop("audio_id", None)
                 state["prompt"] = tr(state, "We could not process that input. Your earlier draft is kept. Please repeat the input, send a shorter supported recording/photo, or type on WhatsApp. No new complaint was registered from the failed input.", "यह जानकारी संसाधित नहीं हो सकी। पुराना ड्राफ्ट सुरक्षित है। दोबारा जानकारी, छोटी समर्थित आवाज़/फोटो भेजें या WhatsApp पर लिखें। असफल जानकारी से नई शिकायत दर्ज नहीं हुई।")
+                if conv["channel"] == "telegram":
+                    state["prompt"] = state["prompt"].replace("WhatsApp", "Telegram")
                 save_state(conn, conv, state)
-                if conv["channel"] == "whatsapp":
+                if conv["channel"] in {"whatsapp", "telegram"}:
                     _outbox(conn, conv, event["id"], state["prompt"])
                 audit(conn, "system", "channel_processing_failed", "channel_conversation", str(conv["id"]), {"event_id": event["id"], "error_code": type(exc).__name__})
         return True
@@ -93,24 +111,28 @@ def deliver_one() -> bool:
     """Mark before the network call; ambiguous delivery is never automatically resent."""
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("UPDATE channel_outbox SET status = 'unknown', error_code = 'worker_interrupted', updated_at = now() WHERE status = 'sending' AND updated_at < now() - interval '2 minutes'")
-        cur.execute("""SELECT o.id, o.body, c.sender, c.peer,
+        cur.execute("""SELECT o.id, o.body, c.sender, c.peer, c.channel,
                 e.created_at < now() - interval '23 hours' AS expired
             FROM channel_outbox o JOIN channel_conversations c ON c.id = o.conversation_id
             JOIN channel_events e ON e.id = o.event_id
-            WHERE o.status = 'pending'
+            WHERE ((c.channel = 'telegram' AND o.status = 'telegram_pending') OR (c.channel <> 'telegram' AND o.status = 'pending'))
+              AND c.channel = ANY(%s) AND (c.channel <> 'telegram' OR c.sender = %s)
               AND NOT EXISTS (SELECT 1 FROM channel_outbox earlier JOIN channel_events pe ON pe.id = earlier.event_id
-                  WHERE earlier.conversation_id = o.conversation_id AND earlier.status IN ('pending', 'sending') AND pe.id < e.id)
-            ORDER BY o.created_at, e.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED""")
+                  WHERE earlier.conversation_id = o.conversation_id AND earlier.status IN ('pending', 'telegram_pending', 'sending') AND pe.id < e.id)
+            ORDER BY o.created_at, e.id LIMIT 1 FOR UPDATE OF o SKIP LOCKED""", (active_channels(), telegram.bot_id()))
         item = cur.fetchone()
         if not item:
             return False
-        if item["expired"]:
+        if item["expired"] and item.get("channel") != "telegram":
             cur.execute("UPDATE channel_outbox SET status = 'expired', error_code = 'reply_window_elapsed', updated_at = now() WHERE id = %s", (item["id"],))
             return True
         cur.execute("UPDATE channel_outbox SET status = 'sending', updated_at = now() WHERE id = %s", (item["id"],))
     status, error, sid = "sent", None, None
     try:
-        sid = send_whatsapp(str(item["id"]), item["sender"], item["peer"], item["body"])
+        if item.get("channel") == "telegram":
+            sid = telegram.send_message(item["sender"], item["peer"], item["body"])
+        else:
+            sid = send_whatsapp(str(item["id"]), item["sender"], item["peer"], item["body"])
     except httpx.HTTPStatusError as exc:
         status = "failed" if 400 <= exc.response.status_code < 500 else "unknown"
         error = f"http_{exc.response.status_code}"
@@ -125,7 +147,7 @@ def deliver_one() -> bool:
 
 def tick_health():
     with get_conn() as conn, conn.cursor() as cur:
-        cur.execute("INSERT INTO channel_worker_health(name) VALUES ('twilio') ON CONFLICT(name) DO UPDATE SET last_seen_at = now()")
+        cur.execute("INSERT INTO channel_worker_health(name) VALUES ('intake') ON CONFLICT(name) DO UPDATE SET last_seen_at = now()")
         cur.execute("DELETE FROM channel_audio WHERE expires_at < now()")
 
 
@@ -137,16 +159,16 @@ def run(stop: Event):
             delivered = deliver_one()
             stop.wait(.2 if processed or delivered else 2)
         except Exception as exc:
-            log.warning("Twilio worker unavailable: %s", type(exc).__name__)
+            log.warning("Channel worker unavailable: %s", type(exc).__name__)
             stop.wait(5)
 
 
 def start_worker():
     config = readiness()
-    if not (config["whatsapp_ready"] or config["voice_ready"]):
+    if not (config["whatsapp_ready"] or config["voice_ready"] or telegram.ready()):
         return None
     stop = Event()
-    thread = Thread(target=run, args=(stop,), name="twilio-intake", daemon=True)
+    thread = Thread(target=run, args=(stop,), name="channel-intake", daemon=True)
     thread.start()
     return stop, thread
 
@@ -154,7 +176,7 @@ def start_worker():
 if __name__ == "__main__":
     handle = start_worker()
     if not handle:
-        raise SystemExit("Configure and enable Twilio channels before starting the worker.")
+        raise SystemExit("Configure and enable an intake channel before starting the worker.")
     try:
         handle[1].join()
     except KeyboardInterrupt:

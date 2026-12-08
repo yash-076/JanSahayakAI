@@ -17,6 +17,12 @@ import {
 export default function TrackSection() {
   const { t } = useLang();
   const [params, setParams] = useSearchParams();
+  const [mine, setMine] = useState([]);
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    setMine([]);
+    api.myComplaints(page).then(setMine).catch(e => setError(e.message));
+  }, [page]);
   const [query, setQuery] = useState(params.get("id") || ""),
     [data, setData] = useState(null),
     [events, setEvents] = useState([]),
@@ -30,26 +36,12 @@ export default function TrackSection() {
     setBusy(true);
     setError("");
     try {
-      const result = await api.getGrievance(id.trim().toUpperCase());
-      setData(result);
-      const [timeline, ...targets] = await Promise.all([
-        api.timeline(result.public_id),
-        ...result.tasks.map((task) => api.estimate(task.id)),
-      ]);
-      const resolutionStates = await Promise.all(
-        result.tasks.map((task) => api.resolutionStatus(task.id)),
-      );
-      setResolutions(
-        Object.fromEntries(
-          result.tasks.map((task, index) => [task.id, resolutionStates[index]]),
-        ),
-      );
-      setEvents(timeline);
-      setEstimates(
-        Object.fromEntries(
-          result.tasks.map((task, index) => [task.id, targets[index]]),
-        ),
-      );
+      setData(null);
+      const bundle = await api.privateTracking(id.trim().toUpperCase());
+      setData(bundle.complaint);
+      setEvents(bundle.timeline);
+      setEstimates(bundle.estimates);
+      setResolutions(bundle.resolutions);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -95,6 +87,20 @@ export default function TrackSection() {
           "अपनी शिकायत का विभाग, समय लक्ष्य और की गई कार्रवाई देखें।",
         )}
       />
+      <section className="panel" aria-label={t("My complaints", "मेरी शिकायतें")}>
+        <h2>{t("My complaints", "मेरी शिकायतें")}</h2>
+        <p>{t("Only complaints submitted by your signed-in Telegram account appear here.", "यहां केवल आपके प्रवेश किए Telegram खाते की शिकायतें दिखती हैं।")}</p>
+        {mine.map(item => <div key={item.public_id} className="metadata-row">
+          <button className="btn btn-outline" onClick={() => { setQuery(item.public_id); if (params.get('id') === item.public_id) load(item.public_id); else setParams({id:item.public_id}); }}>{item.public_id}</button>
+          <Status value={item.status} /><span>{item.summary}</span>
+        </div>)}
+        {!mine.length && <p>{t("No complaints on this page.", "इस पृष्ठ पर कोई शिकायत नहीं है।")}</p>}
+        <div className="button-row">
+          <button className="btn btn-outline" disabled={page === 1} onClick={() => setPage(page - 1)}>{t("Previous", "पिछला")}</button>
+          <span>{page}</span>
+          <button className="btn btn-outline" disabled={mine.length < 10} onClick={() => setPage(page + 1)}>{t("Next", "अगला")}</button>
+        </div>
+      </section>
       <form
         className="panel tracking-search"
         onSubmit={(e) => {

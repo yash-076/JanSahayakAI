@@ -19,9 +19,9 @@ def conversation(conn, channel, key, peer, sender):
 
 def enqueue(conn, conv, event_key, kind, payload, turn=None):
     with conn.cursor() as cur:
-        cur.execute("""INSERT INTO channel_events(event_key, conversation_id, kind, payload, turn)
-            VALUES (%s, %s, %s, %s, %s) ON CONFLICT(event_key) DO NOTHING RETURNING id""",
-            (event_key, conv["id"], kind, Jsonb(payload), turn))
+        cur.execute("""INSERT INTO channel_events(event_key, conversation_id, kind, payload, turn, status)
+            VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT(event_key) DO NOTHING RETURNING id""",
+            (event_key, conv["id"], kind, Jsonb(payload), turn, "telegram_queued" if conv.get("channel") == "telegram" else "queued"))
         row = cur.fetchone()
         return row["id"] if row else None
 

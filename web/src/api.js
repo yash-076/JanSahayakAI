@@ -5,7 +5,10 @@ const BASE_URL = (
 async function request(path, options = {}) {
   let res;
   try {
-    res = await fetch(`${BASE_URL}${path}`, options);
+    const token = sessionStorage.getItem('jansahayak.session');
+    const headers = new Headers(options.headers || {});
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
   } catch (error) {
     if (error.name === "AbortError") throw error;
     throw new Error(
@@ -25,6 +28,10 @@ async function request(path, options = {}) {
   }
 
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      if (res.status === 401 && !['/auth/telegram','/auth/staff'].includes(path)) window.dispatchEvent(new Event('jansahayak.session-expired'));
+      throw new Error(payload?.detail || 'Sign in to continue.');
+    }
     if (payload?.code === "location_required") throw new Error(payload.detail);
     if (res.status >= 500 && typeof payload?.detail === "string") {
       throw new Error(payload.detail);
@@ -62,6 +69,12 @@ function jsonBody(data) {
 }
 
 export const api = {
+  signInTelegram: (code) => request('/auth/telegram', { method: 'POST', ...jsonBody({ code }) }),
+  signInStaff: (code) => request('/auth/staff', { method: 'POST', ...jsonBody({ code }) }),
+  session: () => request('/auth/session'),
+  logout: () => request('/auth/logout', { method: 'POST' }),
+  myComplaints: (page = 1) => request(`/citizen/complaints?page=${page}`),
+  privateTracking: (id) => request(`/citizen/complaints/${encodeURIComponent(id)}`),
   channelStatus: () => request("/channels/status"),
   resolveLocation: (text, district) =>
     request("/location/resolve", {

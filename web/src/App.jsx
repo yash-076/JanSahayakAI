@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AuthProvider, AuthGate } from "./context/AuthContext";
 import { LangProvider } from "./context/LangContext";
 import Citizen from "./features/intake/CitizenPage";
 import Officer from "./features/cases/OfficerPage";
@@ -18,13 +19,13 @@ function LegacyRedirect({ to }) {
 export default function App() {
   return (
     <LangProvider>
-      <Routes>
+      <AuthProvider><Routes>
         <Route path="/" element={<PortalHome />} />
-        <Route path="/citizen" element={<CitizenLayout />}>
+        <Route path="/citizen" element={<AuthGate role="citizen"><CitizenLayout /></AuthGate>}>
           <Route index element={<Citizen />} />
           <Route path="track" element={<TrackSection />} />
         </Route>
-        <Route path="/officer" element={<OfficerLayout />}>
+        <Route path="/officer" element={<AuthGate role="staff"><OfficerLayout /></AuthGate>}>
           <Route index element={<Officer key="work" />} />
           <Route
             path="review"
@@ -35,7 +36,7 @@ export default function App() {
             element={<Officer key="escalations" initialAuthority="escalated" />}
           />
         </Route>
-        <Route path="/admin" element={<AdminLayout />}>
+        <Route path="/admin" element={<AuthGate role="staff"><AdminLayout /></AuthGate>}>
           <Route index element={<Admin key="overview" />} />
           <Route
             path="clusters"
@@ -58,7 +59,7 @@ export default function App() {
           element={<LegacyRedirect to="/admin/quality" />}
         />
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      </Routes></AuthProvider>
     </LangProvider>
   );
 }

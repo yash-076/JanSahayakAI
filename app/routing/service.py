@@ -75,6 +75,7 @@ def create_grievance(
     dialect: str | None = None,
 ) -> dict[str, Any]:
     """Mask PII, extract issues, route to departments, and persist grievance + tasks."""
+    from app.access.service import own_complaint
     written_location = confirmed_text_location(location_resolution, raw_text)
     if not written_location:
         require_location(lat, lng)
@@ -179,6 +180,7 @@ def create_grievance(
                 ),
             )
         grievance_id = cur.fetchone()["id"]
+        own_complaint(conn, grievance_id)
 
         created_tasks: list[dict[str, Any]] = []
         for idx, (issue, dept) in enumerate(zip(extraction.issues, resolved_depts)):
@@ -286,7 +288,7 @@ def create_grievance(
         },
     )
 
-    return {
+    result = {
         "public_id": public_id,
         "tasks": [
             {
@@ -317,6 +319,11 @@ def create_grievance(
         "masked_text": masked_text,
         "original_text": raw_text,
     }
+    from app.access.service import identity
+    if identity.get() and identity.get()['role'] == 'citizen':
+        safe_task_keys = {'id','suffix','category','department','urgency','sla_due_at','escalation_level','escalation_label'}
+        result['tasks'] = [{key:value for key,value in task.items() if key in safe_task_keys} for task in result['tasks']]
+    return result
 
 
 def get_grievance_by_public_id(

@@ -61,9 +61,9 @@ def finalize(
     incomplete_reason: str | None = None,
 ) -> dict[str, Any]:
     """Create the grievance from accumulated session text and close the session."""
-    if not confirmed_text_location(session.get("location_resolution"), session["accumulated_raw"]):
+    if not confirmed_text_location(session.get("location_resolution"), session.get("accumulated_raw", "")):
         require_location(session.get("lat"), session.get("lng"))
-    channel = {"voice": "voice", "twilio_voice": "phone_call", "twilio_whatsapp": "whatsapp"}.get(session.get("input_mode"), "web_chat")
+    channel = {"voice": "voice", "twilio_voice": "phone_call", "twilio_whatsapp": "whatsapp", "telegram": "telegram"}.get(session.get("input_mode"), "web_chat")
     declared_dialect = (session.get("turns") or [{}])[0].get("dialect")
     result = create_grievance(
         conn,
@@ -167,6 +167,8 @@ def start(
         )
         session = cur.fetchone()
 
+    from app.access.service import own_intake
+    own_intake(conn, session_id)
     if district:
         with conn.cursor() as cur:
             cur.execute("UPDATE intake_sessions SET district = %s WHERE id = %s", (district, session_id))

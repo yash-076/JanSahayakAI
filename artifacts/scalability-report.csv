@@ -1,0 +1,13 @@
+workload,concurrency,operations,operations_per_second,p50_ms,p95_ms,errors
+text_ticket,1,100,470.05,1.461,2.029,0
+text_ticket,4,100,779.71,4.871,6.006,0
+text_ticket,16,320,864.75,17.471,21.019,0
+voice_preview_then_ticket,1,100,264.06,3.754,4.171,0
+voice_preview_then_ticket,4,100,325.17,10.787,11.769,0
+voice_preview_then_ticket,16,320,410.3,38.185,41.959,0
+photo_preview_then_ticket,1,100,33.62,27.537,35.128,0
+photo_preview_then_ticket,4,100,63.98,61.603,68.701,0
+photo_preview_then_ticket,16,320,70.57,219.9,268.553,0
+signed_voice_webhook,1,100,1224.2,0.773,0.99,0
+signed_voice_webhook,4,100,1643.0,2.328,2.661,0
+signed_voice_webhook,16,320,1884.53,8.028,9.848,0

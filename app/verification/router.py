@@ -24,6 +24,10 @@ async def upload_evidence(
     file: UploadFile = File(...),
 ) -> dict[str, Any]:
     """Upload a before/after photo and evaluate verification when kind='after'."""
+    from app.access.service import identity
+    actor = identity.get()
+    if actor and actor['role'] == 'citizen' and kind != 'before':
+        raise HTTPException(403, 'Only staff can submit resolution evidence.')
     file_bytes = await file.read()
     with get_conn() as conn:
         try:
@@ -41,7 +45,11 @@ def confirm_by_citizen(
     """Record citizen confirmation (resolved=true/false) and update task outcome."""
     with get_conn() as conn:
         try:
-            return citizen_confirm(conn, task_id=task_id, resolved=payload.resolved)
+            result = citizen_confirm(conn, task_id=task_id, resolved=payload.resolved)
+            from app.access.service import identity
+            if identity.get() and identity.get()['role'] == 'citizen':
+                result = {key: result[key] for key in ('outcome', 'reasons') if key in result}
+            return result
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 

@@ -24,8 +24,8 @@ def _setup_mocks(monkeypatch, db: _FakeSessionDB) -> None:
         if "काकादेव" in str(p)
         else FollowUp(
             complete=False,
-            missing_fields=["location"],
-            next_question="यह समस्या किस इलाके में है?",
+            missing_fields=["urgency_detail"],
+            next_question="यह समस्या कब से है?",
             language="hi",
         ),
     )
@@ -55,7 +55,7 @@ def test_clean_audio_routes_normally_for_session_and_oneshot(monkeypatch) -> Non
 
     register_mock_stt(
         lambda _b, fn, _hint: {
-            "text": "काकादेव मेन रोड के पास" if "reply" in fn else "सड़क पर बड़ा गड्ढा है",
+            "text": "काकादेव मेन रोड के पास, कल से" if "reply" in fn else "सड़क पर बड़ा गड्ढा है",
             "language": "hi",
             "confidence": 0.92,
         }
@@ -63,7 +63,7 @@ def test_clean_audio_routes_normally_for_session_and_oneshot(monkeypatch) -> Non
 
     client = TestClient(app)
 
-    # 1) /intake/start-audio -> asks location
+    # 1) A supplied pin is already confirmed; ask the genuinely missing duration.
     r_start = client.post(
         "/intake/start-audio",
         files={"audio": ("start.webm", b"fake-webm-bytes", "audio/webm")},
@@ -73,6 +73,7 @@ def test_clean_audio_routes_normally_for_session_and_oneshot(monkeypatch) -> Non
     sdata = r_start.json()
     assert sdata["needs_confirmation"] is False
     assert sdata["done"] is False
+    assert sdata["missing_fields"] == ["urgency_detail"]
     assert sdata["transcript"] == "सड़क पर बड़ा गड्ढा है"
     sid = sdata["session_id"]
 
@@ -86,7 +87,7 @@ def test_clean_audio_routes_normally_for_session_and_oneshot(monkeypatch) -> Non
     assert rdata["needs_confirmation"] is False
     assert rdata["done"] is True
     assert rdata["public_id"] == "JS-1000"
-    assert rdata["transcript"] == "काकादेव मेन रोड के पास"
+    assert rdata["transcript"] == "काकादेव मेन रोड के पास, कल से"
 
     # 3) /grievance/audio -> one-shot grievance
     r_one = client.post(

@@ -4,7 +4,7 @@ import logging
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -21,14 +21,17 @@ from app.intelligence.router import router as intelligence_router
 from app.channels.router import router as channels_router
 from app.resolution.router import router as resolution_router
 from app.oversight.router import router as oversight_router
+from app.access.service import authorize_request
+from app.access.router import router as access_router
 
 
 @asynccontextmanager
 async def lifespan(app):
+    from app.channels.telegram import start_poller
     from app.channels.worker import start_worker
     from app.resolution.worker import start_worker as start_resolution_worker
     from app.oversight.worker import start_worker as start_rca_worker
-    handles = [handle for handle in (start_worker(), start_resolution_worker(), start_rca_worker()) if handle]
+    handles = [handle for handle in (start_worker(), start_poller(), start_resolution_worker(), start_rca_worker()) if handle]
     try:
         yield
     finally:
@@ -38,7 +41,7 @@ async def lifespan(app):
             await asyncio.to_thread(thread.join, 3)
 
 
-app = FastAPI(title="JanSahayak AI", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="JanSahayak AI", version="0.1.0", lifespan=lifespan, dependencies=[Depends(authorize_request)])
 
 
 @app.exception_handler(LocationRequired)
@@ -60,7 +63,9 @@ async def ai_unavailable(request: Request, exc: AIServiceUnavailable) -> JSONRes
 async def handle_server_errors(request: Request, call_next):
     """Keep unexpected failures readable by the browser and redact internals."""
     try:
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers['Cache-Control'] = 'no-store'
+        return response
     except Exception as exc:
         logging.getLogger(__name__).error("Request failed: %s", type(exc).__name__)
         return JSONResponse(
@@ -79,6 +84,7 @@ app.add_middleware(
 )
 
 app.include_router(intake_router)
+app.include_router(access_router)
 app.include_router(routing_router)
 app.include_router(clusters_router)
 app.include_router(verification_router)

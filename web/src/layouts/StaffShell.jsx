@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import { useLang } from "../context/LangContext";
 import { Icon } from "../components/UI";
 import { Brand, LanguageSwitch, PortalFooter, SkipLink } from "./PortalChrome";
@@ -13,6 +14,7 @@ export default function StaffShell({
   helpText,
 }) {
   const { t } = useLang();
+  const { logout } = useAuth();
   const [menu, setMenu] = useState(false);
   const location = useLocation();
   useEffect(() => {
@@ -59,6 +61,7 @@ export default function StaffShell({
           ))}
         </nav>
         <div className="sidebar-bottom">
+          <button className="btn btn-outline" onClick={() => logout().catch(() => {})}>{t("Sign out", "बाहर निकलें")}</button>
           <div className="sidebar-help">
             <Icon name={role === "admin" ? "chart" : "people"} />
             <strong>{helpTitle}</strong>

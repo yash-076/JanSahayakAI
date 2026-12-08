@@ -1,0 +1,516 @@
+{
+  "generated_at_utc": "2026-12-08T19:09:15.111301+00:00",
+  "environment": {
+    "python": "3.13.6",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "cpu_count": 8,
+    "pii_masking": "regex_fallback_no_spacy_model"
+  },
+  "external_llm_requests": 0,
+  "external_speech_requests": 0,
+  "external_twilio_calls": 0,
+  "api_overhead": {
+    "method": "In-process ASGI, warm, closed-loop concurrency; fresh fake SQL store per ticket request; no durable writes. Voice/photo timings include preview + submission but exclude human confirmation delay. Voice webhook uses a fake conversation store and does not place calls.",
+    "results": [
+      {
+        "workload": "text_ticket",
+        "concurrency": 1,
+        "operations": 100,
+        "elapsed_seconds": 0.2127,
+        "operations_per_second": 470.05,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 1.461,
+          "p95_ms": 2.029,
+          "max_ms": 47.306
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {
+          "FollowUp": 100,
+          "Extraction": 100
+        }
+      },
+      {
+        "workload": "text_ticket",
+        "concurrency": 4,
+        "operations": 100,
+        "elapsed_seconds": 0.1283,
+        "operations_per_second": 779.71,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 4.871,
+          "p95_ms": 6.006,
+          "max_ms": 6.593
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {
+          "FollowUp": 100,
+          "Extraction": 100
+        }
+      },
+      {
+        "workload": "text_ticket",
+        "concurrency": 16,
+        "operations": 320,
+        "elapsed_seconds": 0.37,
+        "operations_per_second": 864.75,
+        "latency": {
+          "samples": 320,
+          "p50_ms": 17.471,
+          "p95_ms": 21.019,
+          "max_ms": 26.514
+        },
+        "errors": {},
+        "successful_operations": 320,
+        "mock_structured_calls": {
+          "FollowUp": 320,
+          "Extraction": 320
+        }
+      },
+      {
+        "workload": "voice_preview_then_ticket",
+        "concurrency": 1,
+        "operations": 100,
+        "elapsed_seconds": 0.3787,
+        "operations_per_second": 264.06,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 3.754,
+          "p95_ms": 4.171,
+          "max_ms": 4.516
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {
+          "FollowUp": 100,
+          "Extraction": 100
+        }
+      },
+      {
+        "workload": "voice_preview_then_ticket",
+        "concurrency": 4,
+        "operations": 100,
+        "elapsed_seconds": 0.3075,
+        "operations_per_second": 325.17,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 10.787,
+          "p95_ms": 11.769,
+          "max_ms": 47.029
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {
+          "FollowUp": 100,
+          "Extraction": 100
+        }
+      },
+      {
+        "workload": "voice_preview_then_ticket",
+        "concurrency": 16,
+        "operations": 320,
+        "elapsed_seconds": 0.7799,
+        "operations_per_second": 410.3,
+        "latency": {
+          "samples": 320,
+          "p50_ms": 38.185,
+          "p95_ms": 41.959,
+          "max_ms": 43.985
+        },
+        "errors": {},
+        "successful_operations": 320,
+        "mock_structured_calls": {
+          "FollowUp": 320,
+          "Extraction": 320
+        }
+      },
+      {
+        "workload": "photo_preview_then_ticket",
+        "concurrency": 1,
+        "operations": 100,
+        "elapsed_seconds": 2.9748,
+        "operations_per_second": 33.62,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 27.537,
+          "p95_ms": 35.128,
+          "max_ms": 98.326
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {
+          "FollowUp": 100,
+          "Extraction": 100,
+          "PhotoDraft": 100
+        }
+      },
+      {
+        "workload": "photo_preview_then_ticket",
+        "concurrency": 4,
+        "operations": 100,
+        "elapsed_seconds": 1.563,
+        "operations_per_second": 63.98,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 61.603,
+          "p95_ms": 68.701,
+          "max_ms": 72.707
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {
+          "FollowUp": 100,
+          "Extraction": 100,
+          "PhotoDraft": 100
+        }
+      },
+      {
+        "workload": "photo_preview_then_ticket",
+        "concurrency": 16,
+        "operations": 320,
+        "elapsed_seconds": 4.5343,
+        "operations_per_second": 70.57,
+        "latency": {
+          "samples": 320,
+          "p50_ms": 219.9,
+          "p95_ms": 268.553,
+          "max_ms": 313.76
+        },
+        "errors": {},
+        "successful_operations": 320,
+        "mock_structured_calls": {
+          "FollowUp": 320,
+          "Extraction": 320,
+          "PhotoDraft": 320
+        }
+      },
+      {
+        "workload": "signed_voice_webhook",
+        "concurrency": 1,
+        "operations": 100,
+        "elapsed_seconds": 0.0817,
+        "operations_per_second": 1224.2,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 0.773,
+          "p95_ms": 0.99,
+          "max_ms": 1.394
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {}
+      },
+      {
+        "workload": "signed_voice_webhook",
+        "concurrency": 4,
+        "operations": 100,
+        "elapsed_seconds": 0.0609,
+        "operations_per_second": 1643.0,
+        "latency": {
+          "samples": 100,
+          "p50_ms": 2.328,
+          "p95_ms": 2.661,
+          "max_ms": 3.175
+        },
+        "errors": {},
+        "successful_operations": 100,
+        "mock_structured_calls": {}
+      },
+      {
+        "workload": "signed_voice_webhook",
+        "concurrency": 16,
+        "operations": 320,
+        "elapsed_seconds": 0.1698,
+        "operations_per_second": 1884.53,
+        "latency": {
+          "samples": 320,
+          "p50_ms": 8.028,
+          "p95_ms": 9.848,
+          "max_ms": 12.185
+        },
+        "errors": {},
+        "successful_operations": 320,
+        "mock_structured_calls": {}
+      }
+    ],
+    "mock_structured_calls_including_warmups": {
+      "FollowUp": 1563,
+      "Extraction": 1563,
+      "PhotoDraft": 521
+    },
+    "text_prompt_characters_including_warmups": {
+      "FollowUp": 2854038,
+      "Extraction": 5728395
+    },
+    "synthetic_media": {
+      "audio_duration_seconds": 20,
+      "pcm_wav_bytes": 640044,
+      "photo_dimensions": [
+        1600,
+        1200
+      ],
+      "jpeg_bytes": 1451565
+    }
+  },
+  "analytics": [
+    {
+      "rows": 100,
+      "layout": "dispersed_2km_grid",
+      "summary": {
+        "samples": 3,
+        "p50_ms": 0.431,
+        "p95_ms": 0.679,
+        "max_ms": 0.679
+      },
+      "hotspots": {
+        "samples": 3,
+        "p50_ms": 1.273,
+        "p95_ms": 1.535,
+        "max_ms": 1.535
+      },
+      "findings": 0,
+      "findings_json_bytes": 2
+    },
+    {
+      "rows": 1000,
+      "layout": "dispersed_2km_grid",
+      "summary": {
+        "samples": 3,
+        "p50_ms": 4.816,
+        "p95_ms": 42.286,
+        "max_ms": 42.286
+      },
+      "hotspots": {
+        "samples": 3,
+        "p50_ms": 12.813,
+        "p95_ms": 12.889,
+        "max_ms": 12.889
+      },
+      "findings": 0,
+      "findings_json_bytes": 2
+    },
+    {
+      "rows": 10000,
+      "layout": "dispersed_2km_grid",
+      "summary": {
+        "samples": 3,
+        "p50_ms": 51.017,
+        "p95_ms": 51.936,
+        "max_ms": 51.936
+      },
+      "hotspots": {
+        "samples": 3,
+        "p50_ms": 185.772,
+        "p95_ms": 188.289,
+        "max_ms": 188.289
+      },
+      "findings": 0,
+      "findings_json_bytes": 2
+    },
+    {
+      "rows": 100,
+      "layout": "dense_same_500m_area",
+      "summary": {
+        "samples": 3,
+        "p50_ms": 0.444,
+        "p95_ms": 0.496,
+        "max_ms": 0.496
+      },
+      "hotspots": {
+        "samples": 3,
+        "p50_ms": 5.212,
+        "p95_ms": 5.22,
+        "max_ms": 5.22
+      },
+      "findings": 1,
+      "findings_json_bytes": 2812
+    },
+    {
+      "rows": 500,
+      "layout": "dense_same_500m_area",
+      "summary": {
+        "samples": 3,
+        "p50_ms": 2.262,
+        "p95_ms": 2.489,
+        "max_ms": 2.489
+      },
+      "hotspots": {
+        "samples": 3,
+        "p50_ms": 109.702,
+        "p95_ms": 110.34,
+        "max_ms": 110.34
+      },
+      "findings": 1,
+      "findings_json_bytes": 8014
+    },
+    {
+      "rows": 1000,
+      "layout": "dense_same_500m_area",
+      "summary": {
+        "samples": 3,
+        "p50_ms": 4.617,
+        "p95_ms": 4.785,
+        "max_ms": 4.785
+      },
+      "hotspots": {
+        "samples": 3,
+        "p50_ms": 424.895,
+        "p95_ms": 436.533,
+        "max_ms": 436.533
+      },
+      "findings": 1,
+      "findings_json_bytes": 14521
+    }
+  ],
+  "duration_seconds": 15.66,
+  "process_peak_rss_mib": 353.8,
+  "planning_scenarios": [
+    {
+      "complaints_per_day": 100,
+      "assumptions": "20% arrive in busiest hour; 20-second calls; all complaints take the same named path; excludes follow-up retries and RCA",
+      "peak_complaints_per_second": 0.0056,
+      "concurrent_calls_if_all_voice": 0.111,
+      "peak_structured_requests_per_minute_text_with_pin": 0.67,
+      "peak_structured_requests_per_minute_text_with_location_lookup": 1.33,
+      "monthly_pcm_wav_gib_if_all_voice_retained": 1.788,
+      "monthly_jpeg_gib_if_all_photos_retained": 4.056
+    },
+    {
+      "complaints_per_day": 1000,
+      "assumptions": "20% arrive in busiest hour; 20-second calls; all complaints take the same named path; excludes follow-up retries and RCA",
+      "peak_complaints_per_second": 0.0556,
+      "concurrent_calls_if_all_voice": 1.111,
+      "peak_structured_requests_per_minute_text_with_pin": 6.67,
+      "peak_structured_requests_per_minute_text_with_location_lookup": 13.33,
+      "monthly_pcm_wav_gib_if_all_voice_retained": 17.883,
+      "monthly_jpeg_gib_if_all_photos_retained": 40.556
+    },
+    {
+      "complaints_per_day": 10000,
+      "assumptions": "20% arrive in busiest hour; 20-second calls; all complaints take the same named path; excludes follow-up retries and RCA",
+      "peak_complaints_per_second": 0.5556,
+      "concurrent_calls_if_all_voice": 11.111,
+      "peak_structured_requests_per_minute_text_with_pin": 66.67,
+      "peak_structured_requests_per_minute_text_with_location_lookup": 133.33,
+      "monthly_pcm_wav_gib_if_all_voice_retained": 178.826,
+      "monthly_jpeg_gib_if_all_photos_retained": 405.563
+    }
+  ],
+  "not_measured": [
+    "Production sustained throughput and HTTP network latency",
+    "Real model/STT/TTS latency, token usage, quotas and cost",
+    "Actual concurrent Twilio calls",
+    "Real database writes/worker throughput/spatial queries at scale and duplicate correctness under contention",
+    "Operational officer resolution rate; current snapshot is descriptive only"
+  ],
+  "code_constraints": {
+    "db_connection_pool": false,
+    "channel_workers_per_process": 1,
+    "worker_wait_after_processed_event_seconds": 0.2,
+    "worker_event_upper_bound_per_minute_without_processing_or_delivery_time": 300,
+    "geocoder_min_interval_seconds_per_process": 1.05,
+    "geocoder_uncached_request_upper_bound_per_minute_without_network_time": 57.14,
+    "workflow_lock": "one shared transaction advisory lock serializes duplicate/resolution workflow",
+    "hotspot_dense_neighborhoods": "quadratic pair enumeration and stored neighbor lists in dense areas"
+  },
+  "database_snapshot": {
+    "status": "measured_read_only",
+    "connection_setup": {
+      "samples": 3,
+      "p50_ms": 1335.835,
+      "p95_ms": 1696.021,
+      "max_ms": 1696.021
+    },
+    "queue_page_query_roundtrip": {
+      "samples": 10,
+      "p50_ms": 166.128,
+      "p95_ms": 328.766,
+      "max_ms": 328.766
+    },
+    "inventory": {
+      "complaints": 9,
+      "tasks": 10,
+      "closed_tasks": 0,
+      "overdue_tasks": 3,
+      "queued_channel_events": 0,
+      "oldest_queued_age_seconds": null,
+      "pending_outbox": 0,
+      "database_connections": 12,
+      "server_max_connections": 60
+    },
+    "table_sizes": [
+      {
+        "table_name": "audit_log",
+        "total_bytes": 155648,
+        "heap_bytes": 49152,
+        "estimated_live_rows": 137
+      },
+      {
+        "table_name": "channel_audio",
+        "total_bytes": 49152,
+        "heap_bytes": 8192,
+        "estimated_live_rows": 0
+      },
+      {
+        "table_name": "channel_events",
+        "total_bytes": 90112,
+        "heap_bytes": 0,
+        "estimated_live_rows": 0
+      },
+      {
+        "table_name": "grievances",
+        "total_bytes": 122880,
+        "heap_bytes": 16384,
+        "estimated_live_rows": 9
+      },
+      {
+        "table_name": "tasks",
+        "total_bytes": 475136,
+        "heap_bytes": 155648,
+        "estimated_live_rows": 10
+      }
+    ],
+    "departments": [
+      {
+        "department_code": "ELEC",
+        "total": 5,
+        "backlog": 5,
+        "arrivals_24h": 3,
+        "closures_24h": 0
+      },
+      {
+        "department_code": "MC",
+        "total": 1,
+        "backlog": 1,
+        "arrivals_24h": 0,
+        "closures_24h": 0
+      },
+      {
+        "department_code": "WATER",
+        "total": 3,
+        "backlog": 3,
+        "arrivals_24h": 1,
+        "closures_24h": 0
+      },
+      {
+        "department_code": null,
+        "total": 1,
+        "backlog": 1,
+        "arrivals_24h": 1,
+        "closures_24h": 0
+      }
+    ],
+    "queue_page_server_execution_ms": 0.048,
+    "limitations": "Current small dataset, 10 sequential warm query samples, client-to-remote-DB roundtrip. Not a sustained load test, production API latency or maximum capacity. max_connections is server-wide, not guaranteed application quota."
+  },
+  "sampling_limits": "Short warm runs, 100\u2013320 operations per concurrency/workload; analytics 3 samples per case (p95 is therefore the maximum); no sustained soak, real DB writes, real providers or actual phone calls.",
+  "validation": {
+    "passed": 139,
+    "skipped": 7,
+    "failed": 0,
+    "mode": "LLM/STT mocked, embeddings fake, database disabled; external socket connections blocked",
+    "notes": "Fixed missing-session-text guard and updated STT test to ask missing urgency instead of repeating an already confirmed location."
+  }
+}

@@ -1,10 +1,12 @@
 import { Link, NavLink, Outlet } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import { useLang } from "../context/LangContext";
 import { Icon } from "../components/UI";
 import { Brand, LanguageSwitch, PortalFooter, SkipLink } from "./PortalChrome";
 
 export default function CitizenLayout() {
   const { t } = useLang();
+  const { logout } = useAuth();
   return (
     <div className="citizen-portal" data-portal="citizen">
       <SkipLink />
@@ -29,6 +31,7 @@ export default function CitizenLayout() {
             {t("Track complaint", "शिकायत की स्थिति")}
           </NavLink>
         </nav>
+        <button className="btn btn-outline" onClick={() => logout().catch(() => {})}>{t("Sign out", "बाहर निकलें")}</button>
         <LanguageSwitch />
       </header>
       <main id="main-content" className="workspace-content citizen-content">

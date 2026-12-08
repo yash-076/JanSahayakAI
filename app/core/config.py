@@ -48,6 +48,9 @@ class Settings(BaseModel):
     cors_origins: str = os.getenv("CORS_ORIGINS", "http://localhost:5173")
     geocoder_url: str = os.getenv("GEOCODER_URL", "https://photon.komoot.io/api/")
     twilio_enabled: bool = os.getenv("TWILIO_ENABLED", "false").lower() == "true"
+    telegram_enabled: bool = os.getenv("TELEGRAM_ENABLED", "false").lower() == "true"
+    staff_access_key: str = Field(default=os.getenv("STAFF_ACCESS_KEY", ""), repr=False)
+    telegram_bot_token: str = Field(default=os.getenv("TELEGRAM_BOT_TOKEN", ""), repr=False)
     twilio_account_sid: str = Field(default=os.getenv("TWILIO_ACCOUNT_SID", ""), repr=False)
     twilio_auth_token: str = Field(default=os.getenv("TWILIO_AUTH_TOKEN", ""), repr=False)
     twilio_public_base_url: str = os.getenv("TWILIO_PUBLIC_BASE_URL", "").rstrip("/")

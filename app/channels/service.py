@@ -1,10 +1,11 @@
 """One channel conversation flow, reusing the existing located complaint pipeline."""
 import copy
 import math
+import re
 
 from app.core.config import settings
 from app.core.db import audit
-from app.core.errors import AIServiceUnavailable
+from app.core.errors import AIServiceUnavailable, confirmed_text_location
 from app.intake import sessions
 from app.intake.location import resolve_location
 from app.intake.masking import mask_pii
@@ -49,6 +50,30 @@ def _location_options(state, candidates):
     return prompt(state, "\n".join(lines), "location_choice")
 
 
+def _written_option(state, written):
+    # This address remains explicitly unmapped. Never invent coordinates.
+    confirmed_text_location(written, state.get("draft", ""))
+    state["written_location"] = written
+    state.pop("candidates", None)
+    return prompt(state, tr(state,
+        f"Confirm the issue address: {written['label']}\nMap coordinates are unverified. Reply 1 to use this written address, 2 to correct it, or share the issue's location pin.",
+        f"क्या समस्या का पता यही है: {written['label']}\nनक्शे के निर्देशांक सत्यापित नहीं हैं। इस लिखे पते की पुष्टि के लिए 1, सुधार के लिए 2 भेजें, या समस्या का लोकेशन पिन भेजें।"), "written_location_choice")
+
+
+def _direct_address(text):
+    """Recognize a PIN + named locality supplied in response to an address request.
+
+    Everything else uses the existing grounded location resolver. This narrow
+    local path keeps an explicit address usable without map/AI availability.
+    """
+    return bool(len(text) <= 300 and re.search(r"\b[1-9][0-9]{5}\b", text)
+                and len(re.findall(r"[^\W\d_]{2,}", text, re.UNICODE)) >= 2)
+
+
+def _resolution(location):
+    return {key: location[key] for key in ("source", "precision", "label", "provider", "query", "osm_id", "source_phrases") if key in location}
+
+
 def _complete(conn, state, result, channel):
     if not result.get("done"):
         state["session_id"] = result["session_id"]
@@ -67,8 +92,10 @@ def _complete(conn, state, result, channel):
         text += tr(state, " An officer will review uncertain details.", " अनिश्चित विवरण अधिकारी की समीक्षा में हैं।")
     if settings.public_web_url and channel == "whatsapp":
         text += f"\n{settings.public_web_url}/citizen/track?id={result['public_id']}"
+    if channel == "telegram":
+        text += tr(state, "\nTrack with /track " + result['public_id'] + ". /mycomplaints lists your complaints. /login gives a website sign-in code.", "\nस्थिति: /track " + result['public_id'] + "। अपनी शिकायतें: /mycomplaints। वेबसाइट प्रवेश: /login।")
     state["session_id"] = result.get("session_id")
-    if channel == "whatsapp":
+    if channel in {"whatsapp", "telegram"}:
         text += tr(state, "\nSend NEW for another complaint.", "\nनई शिकायत के लिए NEW लिखें।")
     else:
         text += tr(state, f" Your reference again is {result['public_id']}. Thank you.", f" आपकी शिकायत संख्या फिर से: {result['public_id']}। धन्यवाद।")
@@ -80,7 +107,7 @@ def _continue(conn, state, channel, text):
         location = state.get("location", {})
         options = {}
         if location:
-            options = {"lat": location["lat"], "lng": location["lng"], "location_resolution": {key: location[key] for key in ("source", "precision", "label", "provider", "query", "osm_id") if key in location}}
+            options = {"lat": location.get("lat"), "lng": location.get("lng"), "location_resolution": _resolution(location)}
         return _complete(conn, state, sessions.reply(conn, state["session_id"], text or location.get("label", "Location confirmed"), **options), channel)
     if not state.get("draft", "").strip():
         return prompt(state, issue_prompt(state), "collect")
@@ -91,17 +118,38 @@ def _continue(conn, state, channel, text):
             found = {}
         if found.get("candidates"):
             return _location_options(state, found["candidates"])
-        return prompt(state, tr(state, "A location is required before registration. Say a public landmark, village/area and city/district. On WhatsApp you can instead share the issue's location pin (not your current location unless it is the issue site).", "दर्ज करने से पहले समस्या का स्थान जरूरी है। सार्वजनिक स्थान, गांव/इलाका और शहर/जिला बताएं। WhatsApp पर समस्या का लोकेशन पिन भेज सकते हैं; अपना वर्तमान स्थान तभी भेजें जब समस्या वहीं हो।"), "collect")
+        if found.get("written_location"):
+            return _written_option(state, found["written_location"])
+        state["awaiting_location"] = True
+        if found.get("status") == "multiple_locations":
+            return prompt(state, tr(state, "Different locations were mentioned. Send only the issue site's area and city, with its postal PIN, or share its map pin.", "अलग-अलग स्थान बताए गए हैं। केवल समस्या वाली जगह का इलाका, शहर और डाक पिन कोड लिखें, या उसका नक्शा पिन भेजें।"), "collect")
+        return prompt(state, tr(state, "Please send the issue site's area, city and postal PIN, or share the issue's location pin. A written address will be shown for confirmation before registration.", "समस्या वाली जगह का इलाका, शहर और डाक पिन कोड लिखें, या समस्या का लोकेशन पिन भेजें। दर्ज करने से पहले लिखे पते की पुष्टि ली जाएगी।"), "collect")
     location = state["location"]
-    resolution = {key: location[key] for key in ("source", "precision", "label", "provider", "query", "osm_id") if key in location}
-    result = sessions.start(conn, text=state["draft"], lat=location["lat"], lng=location["lng"],
-                            input_mode="twilio_voice" if channel == "voice" else "twilio_whatsapp",
+    resolution = _resolution(location)
+    result = sessions.start(conn, text=state["draft"], lat=location.get("lat"), lng=location.get("lng"),
+                            input_mode={"voice": "twilio_voice", "whatsapp": "twilio_whatsapp", "telegram": "telegram"}[channel],
                             district=location.get("district"), location_resolution=resolution,
                             dialect=state.get("language", "hi"))
     return _complete(conn, state, result, channel)
 
 
 def _text(conn, state, channel, text):
+    if state.get("stage") == "written_location_choice":
+        if text.casefold() in CONFIRM:
+            written = state.pop("written_location")
+            confirmed_text_location(written, state["draft"])
+            state["location"] = written
+            state.pop("awaiting_location", None)
+            return _continue(conn, state, channel, "Location confirmed")
+        if text.casefold() in REPEAT or text == "9":
+            state.pop("written_location", None)
+            state["awaiting_location"] = True
+            return prompt(state, tr(state, "Send the corrected area, city and postal PIN, or the issue's location pin.", "सही इलाका, शहर और डाक पिन कोड लिखें, या समस्या का लोकेशन पिन भेजें।"), "collect")
+        if text.isdigit():
+            return _written_option(state, state["written_location"])
+        state.pop("written_location", None)
+        state["stage"] = "collect"
+        state["awaiting_location"] = True
     if state.get("stage") == "location_choice":
         if text == "9":
             state.pop("candidates", None)
@@ -116,6 +164,8 @@ def _text(conn, state, channel, text):
     if state.get("session_id"):
         return _continue(conn, state, channel, text)
     state["draft"] = (state.get("draft", "") + "\n" + text).strip()[:10000]
+    if state.get("awaiting_location") and _direct_address(text):
+        return _written_option(state, {"source": "confirmed_text", "precision": "unknown", "label": text, "source_phrases": [text]})
     return _continue(conn, state, channel, text)
 
 
@@ -130,7 +180,15 @@ def _media(state, payload, channel):
     if declared not in AUDIO_TYPES and declared not in {"image/jpeg", "image/png"}:
         return prompt(state, tr(state, "Use an OGG/MP3/WAV/M4A/WEBM voice note, a JPEG/PNG photo, or type the issue.", "OGG/MP3/WAV/M4A/WEBM आवाज़, JPEG/PNG फोटो भेजें या समस्या लिखें।"))
     maximum = settings.stt_max_bytes if declared in AUDIO_TYPES else settings.max_upload_bytes
-    content, actual = download_media(url, maximum)
+    if channel == "telegram":
+        from app.channels.telegram import download_media as download_telegram_media
+        content, actual = download_telegram_media(url, maximum)
+        # Telegram may return generic binary content; the trusted API message
+        # supplies the type, and the existing decoders validate the actual bytes.
+        if actual == "application/octet-stream":
+            actual = declared
+    else:
+        content, actual = download_media(url, maximum)
     # Some Twilio recording responses use application/octet-stream; the resource is fixed to .wav.
     if actual != declared and not (channel == "voice" and actual in {"audio/x-wav", "application/octet-stream"}):
         raise ValueError("Media type does not match the webhook")
@@ -151,10 +209,19 @@ def _media(state, payload, channel):
 
 
 def advance(conn, old_state, channel, payload, kind="message") -> dict:
+    state = _advance(conn, old_state, channel, payload, kind)
+    if channel == "telegram":
+        state["prompt"] = state.get("prompt", "").replace("WhatsApp", "Telegram")
+    return state
+
+
+def _advance(conn, old_state, channel, payload, kind="message") -> dict:
     """Called transactionally after authenticated inbound delivery; never guesses a pin."""
     state = copy.deepcopy(old_state or initial_state())
     text = str(payload.get("Body") or payload.get("Digits") or "").strip()[:10000]
     command = text.casefold()
+    if channel == "telegram" and command == "help":
+        return prompt(state, "JanSahayak: /start, /new, /cancel, /english, /hindi, /mycomplaints, /track JS-1000, /login. Reply AGREE to consent, describe the issue, then confirm a map match or share the issue location using Telegram's attachment menu. Voice notes and photos require confirmation. Send only public issue details.")
     if kind == "recording_failed":
         return prompt(state, tr(state, "The recording was unavailable. Please record again after the beep.", "रिकॉर्डिंग उपलब्ध नहीं हुई। कृपया बीप के बाद दोबारा बोलें।"))
     if command in {"cancel", "stop", "रद्द"}:
@@ -192,9 +259,13 @@ def advance(conn, old_state, channel, payload, kind="message") -> dict:
         lat, lng = float(payload["Latitude"]), float(payload["Longitude"])
         if not (math.isfinite(lat) and math.isfinite(lng) and -90 <= lat <= 90 and -180 <= lng <= 180):
             raise ValueError("Invalid location coordinates")
-        state["location"] = {"lat": lat, "lng": lng, "source": "user_pin", "precision": "pin", "label": str(payload.get("Label") or payload.get("Address") or "Citizen-shared issue location")[:500], "provider": "WhatsApp location share"}
+        state["location"] = {"lat": lat, "lng": lng, "source": "user_pin", "precision": "pin", "label": str(payload.get("Label") or payload.get("Address") or "Citizen-shared issue location")[:500], "provider": "Telegram location share" if channel == "telegram" else "WhatsApp location share"}
         state.pop("candidates", None)
+        state.pop("written_location", None)
+        state.pop("awaiting_location", None)
         return _continue(conn, state, channel, "")
+    if payload.get("Unsupported"):
+        return prompt(state, tr(state, "Send text, one voice note, one photo, or the issue's location pin. Documents, videos and stickers are not supported.", "समस्या लिखें, एक आवाज़ संदेश, एक फोटो या समस्या का लोकेशन पिन भेजें। दस्तावेज़, वीडियो और स्टिकर समर्थित नहीं हैं।"))
     if kind == "recording" or int(payload.get("NumMedia", 0)):
         return _media(state, payload, channel)
     if not text:
