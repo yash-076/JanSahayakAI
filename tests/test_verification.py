@@ -383,3 +383,5 @@ def test_photo_and_citizen_cannot_close_parent_without_officer_approval(monkeypa
     assert r2.json()["outcome"] == "review"
     assert db.tasks[1]["status"] == "open"
     assert db.grievances[0]["status"] == "open"
+
+print('ok')
