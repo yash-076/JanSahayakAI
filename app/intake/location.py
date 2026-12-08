@@ -155,14 +155,20 @@ def resolve_location(text: str, district: str | None) -> dict:
         return {"status": "needs_details", "candidates": [], "message": "Please provide a public place or landmark without personal identifiers."}
     if safe_district and not mention.explicit_city and normalize(safe_district) not in normalize(query):
         query = f"{query}, {safe_district}"
+    # Keep the grounded written address usable when the map provider is unavailable.
+    written = {"label": ", ".join(mention.source_phrases),
+               "source": "confirmed_text", "precision": "unknown",
+               "source_phrases": mention.source_phrases}
+    text_location = {"written_location": written} if mention.precision in {"landmark", "street", "area"} else {}
     try:
         matches = search_places(query[:300])
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-        return {"status": "unavailable", "candidates": [], "message": "Map lookup is temporarily unavailable. Please choose an issue-location pin to continue."}
+        return {"status": "unavailable", "candidates": [], **text_location,
+                "message": "Map lookup is temporarily unavailable. Confirm the written issue address below, or choose a map pin."}
     # A point near a street or facility cannot make an area-only description exact.
     precision_rank = {"pin": 0, "landmark": 1, "street": 2, "area": 3, "city": 4, "district": 5, "unknown": 6}
     matches = [dict(match, precision=max([mention.precision, match["precision"]], key=lambda p: precision_rank[p])) for match in matches]
-    return {"status": "candidates" if matches else "not_found", "query": query,
+    return {"status": "candidates" if matches else "not_found", "query": query, **text_location,
             "source_phrases": mention.source_phrases, "candidates": matches,
             "message": "Confirm the suggested area, or move the pin to the actual issue." if matches else "No reliable map match was found. Add a nearby landmark and district, or choose a pin.",
             "attribution": "© OpenStreetMap contributors · Photon"}

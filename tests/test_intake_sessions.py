@@ -59,6 +59,9 @@ class _FakeSessionCursor:
         elif q.startswith("UPDATE grievances SET location_resolution = %s"):
             resolution, gid = params
             next(row for row in self._db.grievances if row["id"] == gid)["location_resolution"] = resolution.obj
+        elif q.startswith("UPDATE intake_sessions SET location_resolution = %s"):
+            resolution, sid = params
+            self._db.sessions[sid]["location_resolution"] = resolution.obj
         elif q.startswith("SELECT id AS session_id"):
             row = self._db.sessions.get(params[0])
             if row:
@@ -261,6 +264,33 @@ def _register_default_extraction_mock(captured: list[str] | None = None) -> None
         )
 
     register_mock(Extraction, _mock_ext)
+
+
+def test_confirmed_written_address_finishes_without_pin_or_repeated_location_question(monkeypatch):
+    db = _FakeSessionDB()
+    monkeypatch.setattr("app.intake.router.get_conn", db.connect)
+    monkeypatch.setattr(settings, "llm_provider", "mock")
+    # Even if the LLM repeats its location request, explicit confirmation wins.
+    register_mock(FollowUp, lambda _: FollowUp(
+        complete=False, missing_fields=["location"], next_question="Where?", language="en"))
+    _register_default_extraction_mock()
+    client = TestClient(app)
+    first = client.post('/intake/start', json={
+        'text': 'B block govind nagar, kanpur me 2 din se paani ki samasya hai',
+    }).json()
+    assert first['done'] is False
+    assert not db.grievances
+    resolution = {'source': 'confirmed_text', 'precision': 'unknown',
+                  'label': 'B block govind nagar, kanpur',
+                  'source_phrases': ['B block govind nagar', 'kanpur']}
+    response = client.post(f"/intake/{first['session_id']}/reply", json={
+        'text': 'I confirm this written address.', 'location_resolution': resolution,
+    })
+    assert response.status_code == 200
+    assert response.json()['done'] is True
+    session = db.sessions[first['session_id']]
+    assert session['lat'] is None and session['lng'] is None
+    assert db.grievances[0]['location_resolution']['precision'] == 'unknown'
 
 
 def test_complete_complaint_finishes_immediately(monkeypatch) -> None:

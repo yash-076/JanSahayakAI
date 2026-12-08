@@ -8,7 +8,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.core.config import settings
-from app.core.errors import require_location
+from app.core.errors import require_location, confirmed_text_location
 from app.core.db import audit
 from app.intake.followup import analyze
 from app.intake.masking import mask_pii
@@ -37,6 +37,15 @@ def _last_asked_field(turns: list[dict[str, Any]]) -> str:
 def enforce_location(followup: FollowUp, has_pin: bool) -> FollowUp:
     """The location requirement cannot be waived by an LLM, skip, or turn limit."""
     if has_pin:
+        if "location" in followup.missing_fields:
+            missing = [field for field in followup.missing_fields if field != "location"]
+            question = None
+            if missing:
+                if missing[0] == "urgency_detail":
+                    question = "यह समस्या कब से है और कितनी गंभीर है?" if followup.language in {"hi", "hinglish", "awadhi", "bhojpuri"} else "When did this start, and how serious is it?"
+                else:
+                    question = "कृपया बताएं कि समस्या क्या है।" if followup.language in {"hi", "hinglish", "awadhi", "bhojpuri"} else "Please describe the civic problem."
+            return followup.model_copy(update={"complete": not missing, "missing_fields": missing, "next_question": question})
         return followup
     question = "कृपया नक्शे पर पिन लगाएं या अपने संदेश से मिले स्थान की पुष्टि करें।" if followup.language == "hi" else "Please tag a map pin or confirm the place found from your message. An issue location is required."
     if followup.language == "bhojpuri":
@@ -52,7 +61,8 @@ def finalize(
     incomplete_reason: str | None = None,
 ) -> dict[str, Any]:
     """Create the grievance from accumulated session text and close the session."""
-    require_location(session.get("lat"), session.get("lng"))
+    if not confirmed_text_location(session.get("location_resolution"), session["accumulated_raw"]):
+        require_location(session.get("lat"), session.get("lng"))
     channel = {"voice": "voice", "twilio_voice": "phone_call", "twilio_whatsapp": "whatsapp"}.get(session.get("input_mode"), "web_chat")
     declared_dialect = (session.get("turns") or [{}])[0].get("dialect")
     result = create_grievance(
@@ -106,7 +116,8 @@ def start(
     """Start a conversational intake session, masking PII and checking completeness."""
     masked_text, findings = mask_pii(text)
     session_id = str(uuid.uuid4())
-    lat_present = lat is not None and lng is not None
+    written_location = confirmed_text_location(location_resolution, text)
+    lat_present = (lat is not None and lng is not None) or bool(written_location)
 
     audit(
         conn,
@@ -228,7 +239,8 @@ def reply(conn: psycopg.Connection, session_id: str, text: str, lat: float | Non
     if session["status"] != "active":
         raise ValueError("Intake session is already closed")
 
-    if lat is not None and lng is not None:
+    written_location = confirmed_text_location(location_resolution, f"{session['accumulated_raw']}\n{text}")
+    if (lat is not None and lng is not None) or written_location:
         resolution = location_resolution or {"source": "user_pin", "precision": "pin"}
         with conn.cursor() as cur:
             cur.execute("UPDATE intake_sessions SET lat = %s, lng = %s, location_resolution = %s WHERE id = %s", (lat, lng, Jsonb(resolution), session_id))
@@ -270,7 +282,8 @@ def reply(conn: psycopg.Connection, session_id: str, text: str, lat: float | Non
 
     accumulated_masked = f"{session['accumulated_masked']}\n{masked_addition}"
     accumulated_raw = f"{session['accumulated_raw']}\n{text}"
-    lat_present = session["lat"] is not None and session["lng"] is not None
+    lat_present = (session["lat"] is not None and session["lng"] is not None) or bool(
+        confirmed_text_location(session.get("location_resolution"), accumulated_raw))
 
     declared_dialect = (session.get("turns") or [{}])[0].get("dialect")
     followup = enforce_location(analyze(accumulated_masked, lat_present, **({"dialect": declared_dialect} if declared_dialect else {})), lat_present)

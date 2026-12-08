@@ -58,6 +58,44 @@ def test_map_outage_does_not_invent_a_pin(monkeypatch):
     assert result['candidates']==[]
 
 
+def test_named_address_survives_a_map_outage_for_explicit_confirmation(monkeypatch):
+    mock_mention(monkeypatch, source_phrases=['B block govind nagar', 'kanpur'],
+                 search_query='Govind Nagar Kanpur', explicit_city=True, precision='area')
+    def unavailable(_):
+        raise httpx.ConnectError('offline')
+    monkeypatch.setattr('app.intake.location.search_places', unavailable)
+    result = resolve_location('B block govind nagar, kanpur me 2 din se paani ki samasya hai', None)
+    assert result['status'] == 'unavailable'
+    assert result['written_location'] == {
+        'label': 'B block govind nagar, kanpur', 'source': 'confirmed_text',
+        'precision': 'unknown', 'source_phrases': ['B block govind nagar', 'kanpur'],
+    }
+    assert 'lat' not in result['written_location']
+
+
+def test_written_location_confirmation_must_be_grounded_and_unmapped():
+    from app.core.errors import confirmed_text_location, LocationRequired
+    resolution = {'source': 'confirmed_text', 'precision': 'unknown',
+                  'label': 'Govind Nagar, Kanpur', 'source_phrases': ['Govind Nagar', 'Kanpur']}
+    assert confirmed_text_location(resolution, 'No water in Govind Nagar, Kanpur') == resolution['label']
+    with pytest.raises(LocationRequired):
+        confirmed_text_location(resolution, 'No water here')
+    with pytest.raises(LocationRequired):
+        confirmed_text_location({**resolution, 'precision': 'pin'}, 'Govind Nagar, Kanpur')
+
+
+def test_confirmed_location_does_not_hide_other_missing_complaint_details():
+    from app.intake.schemas import FollowUp
+    from app.intake.sessions import enforce_location
+    result = enforce_location(FollowUp(
+        complete=False, missing_fields=['location', 'urgency_detail'],
+        next_question='Where is the problem?', language='en',
+    ), True)
+    assert result.complete is False
+    assert result.missing_fields == ['urgency_detail']
+    assert 'When did this start' in result.next_question
+
+
 def test_personal_details_are_masked_before_extraction(monkeypatch):
     monkeypatch.setattr(settings,'llm_provider','mock')
     def inspect(messages):

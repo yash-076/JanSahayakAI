@@ -77,6 +77,23 @@ cover Twilio usage.
 4. Enable/restart, then make an inbound call to test. Trial-account restrictions
    may require verified calling numbers.
 
+For **Try out Voice → Start a call → Custom**, use the same public backend URL:
+`https://YOUR_BACKEND/webhooks/twilio/voice`. The initial endpoint accepts Twilio's
+signed GET query parameters or signed form-encoded POST. Outbound calls identify
+the configured Twilio number in `From` and the external participant in `To`;
+inbound calls use the reverse order. Subsequent generated callbacks use POST.
+This supports externally initiated Twilio demo calls; the app itself does not
+initiate calls. No call is placed by connecting or testing this code.
+
+Do not test the webhook by sending JSON through Swagger: that correctly returns
+415 because it is not a Twilio form webhook. A plain browser GET without Twilio's
+signature returns 403 when configured. In Twilio's call **Request Inspector**,
+verify that the requested URL is the backend voice endpoint and inspect its
+response code. If the call has no request to this URL, changing this handler
+cannot fix the Console configuration or a call that never reached the webhook.
+These changes do not shorten the consent/recording/confirmation flow or guarantee
+a 15–20 second completed complaint.
+
 The greeting discloses recording and AI processing. Press `1` for Hindi, `2` for
 English, `3` for Bhojpuri, or `4` for Awadhi to consent. Otherwise hang up.
 Record up to 55 seconds per turn; press `#` to finish. Completed recording

@@ -40,7 +40,8 @@ def locate_issue(payload: LocationRequest) -> dict[str, Any]:
 
 
 class LocationConfirmation(BaseModel):
-    source: Literal["user_pin", "confirmed_geocoder"]
+    source: Literal["user_pin", "confirmed_geocoder", "confirmed_text"]
+    source_phrases: list[str] = Field(default_factory=list, max_length=6)
     precision: Literal["pin", "landmark", "street", "area", "city", "district", "unknown"]
     label: str = Field(default="", max_length=500)
     provider: str = Field(default="", max_length=100)
@@ -58,7 +59,10 @@ class LocatedRequest(BaseModel):
     def paired_coordinates(self):
         if (self.lat is None) != (self.lng is None):
             raise ValueError("Latitude and longitude must be provided together.")
-        if self.location_resolution and self.lat is None:
+        if self.location_resolution and self.location_resolution.source == "confirmed_text":
+            if self.lat is not None or self.location_resolution.precision != "unknown" or not self.location_resolution.source_phrases:
+                raise ValueError("A written address must retain unknown map precision and no coordinates.")
+        elif self.location_resolution and self.lat is None:
             raise ValueError("A confirmed location requires coordinates.")
         if self.location_resolution and self.location_resolution.source == "confirmed_geocoder" and self.location_resolution.precision == "pin":
             raise ValueError("A geocoder suggestion must retain its map precision.")

@@ -9,7 +9,23 @@ export default function LocationSuggestions({
   busy,
 }) {
   const { t } = useLang();
-  if (!result?.candidates?.length) return null;
+  if (!result?.candidates?.length && !result?.written_location) return null;
+  if (!result.candidates?.length) return (
+    <section className="location-suggestions" aria-label={t("Confirm written issue address", "समस्या का लिखित पता पुष्ट करें")}>
+      <h3>{t("Confirm the address you provided", "आपके दिए पते की पुष्टि करें")}</h3>
+      <p>{result.written_location.label}</p>
+      <p>{t(
+        "We can use this written address without a map pin. Its exact map position will remain unverified.",
+        "हम बिना पिन के इस लिखित पते का उपयोग कर सकते हैं। नक्शे पर सटीक स्थान असत्यापित रहेगा।",
+      )}</p>
+      <button className="btn btn-primary" disabled={busy} onClick={() => onChoose(result.written_location)}>
+        {t("Use this written address", "इस लिखित पते का उपयोग करें")}
+      </button>
+      <button className="text-btn" disabled={busy} onClick={onChoosePin}>
+        {t("Choose a map pin instead", "इसके बजाय नक्शे पर पिन चुनें")}
+      </button>
+    </section>
+  );
   const first = result.candidates[0];
   return (
     <section

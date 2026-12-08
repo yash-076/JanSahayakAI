@@ -9,7 +9,7 @@ from app.clusters.service import assign_cluster
 from app.clusters.embed import embed_text
 from app.resolution.service import lock_workflow
 from app.core.config import settings
-from app.core.errors import require_location
+from app.core.errors import require_location, confirmed_text_location
 from app.core.db import audit
 from app.intake.extract import extract
 from app.intake.masking import mask_pii
@@ -75,11 +75,13 @@ def create_grievance(
     dialect: str | None = None,
 ) -> dict[str, Any]:
     """Mask PII, extract issues, route to departments, and persist grievance + tasks."""
-    require_location(lat, lng)
+    written_location = confirmed_text_location(location_resolution, raw_text)
+    if not written_location:
+        require_location(lat, lng)
     masked_text, findings = mask_pii(raw_text)
     extraction = extract(masked_text, **({"dialect": dialect} if dialect else {}))
 
-    effective_location_text = location_text or extraction.location_text
+    effective_location_text = written_location or location_text or extraction.location_text
     precise = (location_resolution or {}).get("precision", "pin") in {"pin", "landmark"}
     ward_id = ward_for(conn, lat, lng) if precise else None
     public_id = _next_public_id(conn)

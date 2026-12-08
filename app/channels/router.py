@@ -26,17 +26,27 @@ async def authenticated_form(request: Request):
     config = readiness()
     if not config["enabled"] or not config["credentials_configured"] or not config["public_url_configured"]:
         raise HTTPException(503, "Twilio channels need backend configuration.")
-    if request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded":
-        raise HTTPException(415, "Twilio form webhook required")
-    body = await request.body()
-    if len(body) > 32768:
-        raise HTTPException(413, "Webhook exceeds size limit")
-    form = await request.form()
     raw_path = request.scope.get("raw_path", request.url.path.encode()).decode("ascii")
     query = request.scope.get("query_string", b"").decode("ascii")
     url = settings.twilio_public_base_url + raw_path + ("?" + query if query else "")
+    if request.method == "GET":
+        if len(query) > 32768:
+            raise HTTPException(413, "Webhook exceeds size limit")
+        form = request.query_params
+        # Twilio signs GET query parameters as part of the exact URL, not again
+        # as POST form fields. Preserve the original encoding and ordering.
+        signature_fields = {}
+    else:
+        content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if content_type != "application/x-www-form-urlencoded":
+            raise HTTPException(415, "Twilio form webhook required; configure HTTP POST with form-encoded parameters, or HTTP GET for the initial voice URL.")
+        body = await request.body()
+        if len(body) > 32768:
+            raise HTTPException(413, "Webhook exceeds size limit")
+        form = await request.form()
+        signature_fields = form
     received = request.headers.get("x-twilio-signature", "")
-    if not received or not received.isascii() or len(received) > 128 or not hmac.compare_digest(received, signature(url, form)) or form.get("AccountSid") != settings.twilio_account_sid:
+    if not received or not received.isascii() or len(received) > 128 or not hmac.compare_digest(received, signature(url, signature_fields)) or form.get("AccountSid") != settings.twilio_account_sid:
         raise HTTPException(403, "Invalid Twilio signature or account")
     if request.url.path.startswith("/webhooks/twilio/voice"):
         validate_participants(form, "voice")
@@ -52,8 +62,20 @@ def validate_participants(form, channel):
     if channel == "whatsapp":
         if not config["whatsapp_ready"] or recipient != settings.twilio_whatsapp_from or not sender.startswith("whatsapp:") or not NUMBER.fullmatch(sender[9:]):
             raise HTTPException(403, "Unconfigured WhatsApp sender or participant")
-    elif not config["voice_ready"] or recipient != settings.twilio_phone_number or not NUMBER.fullmatch(sender):
-        raise HTTPException(403, "Unconfigured phone number or unavailable caller identity")
+    else:
+        if not config["voice_ready"] or not NUMBER.fullmatch(sender) or not NUMBER.fullmatch(recipient):
+            raise HTTPException(403, "Unconfigured phone number or unavailable caller identity")
+        direction = str(form.get("Direction", ""))
+        # Recording callbacks may omit Direction. Infer it only when exactly
+        # one participant is our configured Twilio number.
+        if not direction:
+            direction = "inbound" if recipient == settings.twilio_phone_number else "outbound-api"
+        if direction == "inbound" and recipient == settings.twilio_phone_number and sender != recipient:
+            return sender, recipient
+        if direction in {"outbound-api", "outbound-dial"} and sender == settings.twilio_phone_number and sender != recipient:
+            # Persist the external participant as peer for either direction.
+            return recipient, sender
+        raise HTTPException(403, "Call direction does not match the configured Twilio number")
     return sender, recipient
 
 
@@ -84,7 +106,7 @@ def whatsapp_webhook(form: FormData):
     return twiml()
 
 
-@router.post("/webhooks/twilio/voice")
+@router.api_route("/webhooks/twilio/voice", methods=["GET", "POST"])
 def voice_start(form: FormData):
     with get_conn() as conn:
         conv = call_conversation(conn, form)

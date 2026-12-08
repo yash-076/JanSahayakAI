@@ -189,6 +189,14 @@ referral to add newly recognized departmental work.
 
 ### Duplicate reports and confirmed resolution
 
+During web intake, submit the complaint before location lookup. Confirm a map
+suggestion or pin when available. If map lookup fails or finds no reliable match,
+a detected named area, street or landmark can be explicitly confirmed using
+**Use this written address**, then **Continue**. These reports retain their
+written address with unknown map precision and no invented coordinates; they do
+not participate in spatial duplicate matching or hotspots. Confirmation is shown
+beside the conversation, and a confirmed location is not requested again.
+
 New strong matches are linked to the earliest report. Each citizen keeps their
 reference; the officer queue collapses repeated work by default and shows the
 report count. The parent receives a capped frequency bonus and inherits the

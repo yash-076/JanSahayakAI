@@ -6,6 +6,7 @@ import MapPinPicker from "../../components/MapPinPicker";
 import VoiceRecorder from "../../components/VoiceRecorder";
 import useSpeech from "../../hooks/useSpeech";
 import LocationSuggestions from "./LocationSuggestions";
+import { submitIntake } from "./submitIntake";
 import { useLang } from "../../context/LangContext";
 import {
   Badge,
@@ -62,15 +63,15 @@ export default function Citizen() {
   };
   const clearSuggestedLocation = () => {
     setLocationResult(null);
-    if (confirmedLocation?.source === "confirmed_geocoder") {
+    if (["confirmed_geocoder", "confirmed_text"].includes(confirmedLocation?.source)) {
       setLat(null);
       setLng(null);
       setConfirmedLocation(null);
     }
   };
   const chooseLocation = (place) => {
-    setLat(place.lat);
-    setLng(place.lng);
+    setLat(place.lat ?? null);
+    setLng(place.lng ?? null);
     setAddress(place.label);
     if (place.district) {
       const suggestedDistrict = place.district.replace(/\s+District$/i, "");
@@ -83,30 +84,31 @@ export default function Citizen() {
     }
     setConfirmedLocation(place);
     setLocationResult(null);
-    setMap(true);
+    setMap(place.source !== "confirmed_text");
   };
   const send = () =>
     run(async () => {
-      const clean = text.trim();
+      const clean =
+        text.trim() ||
+        (session && (confirmedLocation?.source === "confirmed_text" || (lat != null && lng != null))
+          ? t(
+              "I confirm this issue location.",
+              "मैं समस्या के इस स्थान की पुष्टि करता हूँ।",
+            )
+          : "");
       if (!clean) return;
       stopSpeech();
       const body = address.trim()
         ? `${clean}\nLocation: ${address.trim()}`
         : clean;
-      if (lat == null || lng == null) {
-        const context = [
-          ...messages
-            .filter((message) => message.role === "citizen")
-            .map((message) => message.text),
-          body,
-        ]
-          .join("\n")
-          .slice(-20000);
-        const suggested = await api.resolveLocation(context, district);
-        setLocationResult(suggested);
-        if (!suggested.candidates?.length) setMap(true);
-        return;
-      }
+      const context = [
+        ...messages
+          .filter((message) => message.role === "citizen")
+          .map((message) => message.text),
+        body,
+      ]
+        .join("\n")
+        .slice(-20000);
       const location =
         lat != null && lng != null
           ? {
@@ -117,22 +119,32 @@ export default function Citizen() {
                 precision: "pin",
               },
             }
-          : {};
-      const response = session
-        ? await api.intakeReply(session, {
-            text: body,
-            ...location,
-            district: district.trim() || null,
-          })
-        : await api.intakeStart({
-            text: body,
-            lat,
-            lng,
-            district: district.trim() || null,
-            input_mode: mode === "voice" ? "voice" : "text",
-            dialect: mode === "voice" ? dialect : null,
-            ...location,
-          });
+          : confirmedLocation?.source === "confirmed_text"
+            ? { location_resolution: confirmedLocation }
+            : {};
+      const { response, locationResult: suggested } = await submitIntake({
+        submit: () =>
+          session
+            ? api.intakeReply(session, {
+                text: body,
+                ...location,
+                district: district.trim() || null,
+              })
+            : api.intakeStart({
+                text: body,
+                lat,
+                lng,
+                district: district.trim() || null,
+                input_mode: mode === "voice" ? "voice" : "text",
+                dialect: mode === "voice" ? dialect : null,
+                ...location,
+              }),
+        resolveLocation: api.resolveLocation,
+        context,
+        district,
+      });
+      setLocationResult(suggested);
+      if (suggested && !suggested.candidates?.length) setMap(true);
       setText("");
       setTranscript(false);
       setDraft(null);
@@ -395,6 +407,15 @@ export default function Citizen() {
                       </div>
                     </div>
                   ))}
+                  <LocationSuggestions
+                    result={locationResult}
+                    onChoose={chooseLocation}
+                    onChoosePin={() => {
+                      setLocationResult(null);
+                      setMap(true);
+                    }}
+                    busy={busy}
+                  />
                   <div ref={end} />
                 </div>
               )}
@@ -546,23 +567,14 @@ export default function Citizen() {
                 </span>
                 <span>{text.length.toLocaleString()}/10,000</span>
               </div>
-              {lat == null && (
-                <Notice tone="warning">
+              {lat == null && !confirmedLocation && (
+                <Notice>
                   {t(
-                    "Issue location is required. Tag a map pin, or continue to identify and confirm the place from your text or voice message.",
-                    "समस्या का स्थान जरूरी है। नक्शे पर पिन लगाएं या संदेश / आवाज़ से मिले स्थान की पुष्टि करें।",
+                    "Include the location in your message and continue. We’ll ask you to confirm the issue location before creating your ticket.",
+                    "अपने संदेश में स्थान बताकर आगे बढ़ें। टिकट बनाने से पहले हम समस्या के स्थान की पुष्टि मांगेंगे।",
                   )}
                 </Notice>
               )}
-              <LocationSuggestions
-                result={locationResult}
-                onChoose={chooseLocation}
-                onChoosePin={() => {
-                  setLocationResult(null);
-                  setMap(true);
-                }}
-                busy={busy}
-              />
               {locationResult && !locationResult.candidates?.length && (
                 <Notice tone="warning">{locationResult.message}</Notice>
               )}
@@ -582,6 +594,12 @@ export default function Citizen() {
                         "यह अनुमानित स्थान है। सटीक स्थान पता हो तो पिन सुधारें।",
                       )}
                     </small>
+                  )}
+                  {confirmedLocation.source === "confirmed_text" && (
+                    <small>{t(
+                      "Written address confirmed. Its exact map position is unverified.",
+                      "लिखित पता पुष्ट है। नक्शे पर सटीक स्थान सत्यापित नहीं है।",
+                    )}</small>
                   )}
                   <button
                     className="text-btn"
@@ -638,8 +656,8 @@ export default function Citizen() {
                     {map
                       ? t("Hide map", "नक्शा छुपाएं")
                       : t(
-                          "Tag issue location (required)",
-                          "समस्या का स्थान जोड़ें (जरूरी)",
+                          "Choose issue location on map",
+                          "नक्शे पर समस्या का स्थान चुनें",
                         )}
                   </button>
                   {map && (
@@ -684,7 +702,7 @@ export default function Citizen() {
                   className="btn btn-primary"
                   disabled={
                     busy ||
-                    !text.trim() ||
+                    (!text.trim() && !(session && (confirmedLocation?.source === "confirmed_text" || (lat != null && lng != null)))) ||
                     Boolean(locationResult?.candidates?.length)
                   }
                   onClick={send}
@@ -699,11 +717,9 @@ export default function Citizen() {
                       <Icon name="check" size={18} />
                       {locationResult?.candidates?.length
                         ? t("Choose a location above", "ऊपर स्थान चुनें")
-                        : lat == null
-                          ? t("Find issue location", "समस्या का स्थान खोजें")
-                          : transcript
-                            ? t("Confirm & continue", "पुष्टि करके आगे बढ़ें")
-                            : t("Continue", "आगे बढ़ें")}
+                        : transcript
+                          ? t("Confirm & continue", "पुष्टि करके आगे बढ़ें")
+                          : t("Continue", "आगे बढ़ें")}
                     </>
                   )}
                 </button>
