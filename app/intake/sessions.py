@@ -8,9 +8,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.core.config import settings
+from app.core.errors import require_location
 from app.core.db import audit
 from app.intake.followup import analyze
 from app.intake.masking import mask_pii
+from app.intake.schemas import FollowUp
 from app.routing.service import create_grievance
 
 _SKIP_RE = re.compile(
@@ -32,13 +34,27 @@ def _last_asked_field(turns: list[dict[str, Any]]) -> str:
     return "detail"
 
 
+def enforce_location(followup: FollowUp, has_pin: bool) -> FollowUp:
+    """The location requirement cannot be waived by an LLM, skip, or turn limit."""
+    if has_pin:
+        return followup
+    question = "कृपया नक्शे पर पिन लगाएं या अपने संदेश से मिले स्थान की पुष्टि करें।" if followup.language == "hi" else "Please tag a map pin or confirm the place found from your message. An issue location is required."
+    if followup.language == "bhojpuri":
+        question = "कृपया नक्शा पर पिन लगाईं भा अपना संदेश से मिलल जगह के पुष्टि करीं। समस्या के जगह बतावल जरूरी बा।"
+    elif followup.language == "awadhi":
+        question = "कृपया नक्शे पर पिन लगाएं या अपने संदेश से मिले स्थान की पुष्टि करें।"
+    return followup.model_copy(update={"complete": False, "missing_fields": ["location"], "next_question": question})
+
+
 def finalize(
     conn: psycopg.Connection,
     session: dict[str, Any],
     incomplete_reason: str | None = None,
 ) -> dict[str, Any]:
     """Create the grievance from accumulated session text and close the session."""
-    channel = "voice" if session.get("input_mode") == "voice" else "web_chat"
+    require_location(session.get("lat"), session.get("lng"))
+    channel = {"voice": "voice", "twilio_voice": "phone_call", "twilio_whatsapp": "whatsapp"}.get(session.get("input_mode"), "web_chat")
+    declared_dialect = (session.get("turns") or [{}])[0].get("dialect")
     result = create_grievance(
         conn,
         raw_text=session["accumulated_raw"],
@@ -47,9 +63,14 @@ def finalize(
         channel=channel,
         force_needs_review=bool(incomplete_reason),
         extra_review_reason=incomplete_reason,
+        **({"location_resolution": session["location_resolution"]} if session.get("location_resolution") else {}),
+        **({"dialect": declared_dialect} if declared_dialect else {}),
     )
 
     session_id = str(session["id"])
+    if session.get("district"):
+        with conn.cursor() as cur:
+            cur.execute("UPDATE grievances SET district = %s WHERE public_id = %s", (session["district"], result["public_id"]))
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -68,6 +89,7 @@ def finalize(
         "public_id": result["public_id"],
         "tasks": result["tasks"],
         "needs_review": result["needs_review"],
+        "departments": result.get("departments", []),
     }
 
 
@@ -77,6 +99,9 @@ def start(
     lat: float | None = None,
     lng: float | None = None,
     input_mode: str = "text",
+    district: str | None = None,
+    location_resolution: dict | None = None,
+    dialect: str | None = None,
 ) -> dict[str, Any]:
     """Start a conversational intake session, masking PII and checking completeness."""
     masked_text, findings = mask_pii(text)
@@ -95,16 +120,18 @@ def start(
     turns: list[dict[str, Any]] = [
         {"role": "citizen", "text": masked_text, "turn": 0}
     ]
+    if dialect:
+        turns[0]["dialect"] = dialect
     audit(
         conn,
         actor="citizen",
         action="intake_message",
         entity="intake_session",
         entity_id=session_id,
-        detail={"turn": 0, "text": masked_text},
+        detail={"turn": 0, "text": masked_text, **({"dialect": dialect} if dialect else {})},
     )
 
-    followup = analyze(masked_text, lat_present)
+    followup = enforce_location(analyze(masked_text, lat_present, **({"dialect": dialect} if dialect else {})), lat_present)
 
     with conn.cursor() as cur:
         cur.execute(
@@ -128,6 +155,18 @@ def start(
             ),
         )
         session = cur.fetchone()
+
+    if district:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE intake_sessions SET district = %s WHERE id = %s", (district, session_id))
+        session["district"] = district
+
+    if location_resolution:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE intake_sessions SET location_resolution = %s WHERE id = %s", (Jsonb(location_resolution), session_id))
+        session["location_resolution"] = location_resolution
+        audit(conn, "citizen", "location_confirmed", "intake_session", session_id,
+              {"lat": lat, "lng": lng, **location_resolution})
 
     if followup.complete:
         return finalize(conn, session, incomplete_reason=None)
@@ -171,19 +210,34 @@ def start(
         "done": False,
         "question": followup.next_question,
         "missing_fields": followup.missing_fields,
+        "language": followup.language,
+        "location_required": not lat_present,
     }
 
 
-def reply(conn: psycopg.Connection, session_id: str, text: str) -> dict[str, Any]:
+def reply(conn: psycopg.Connection, session_id: str, text: str, lat: float | None = None,
+          lng: float | None = None, district: str | None = None,
+          location_resolution: dict | None = None) -> dict[str, Any]:
     """Process a citizen's follow-up reply, re-analyze, and either ask again or finalize."""
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM intake_sessions WHERE id = %s", (session_id,))
+        cur.execute("SELECT * FROM intake_sessions WHERE id = %s FOR UPDATE", (session_id,))
         session = cur.fetchone()
 
     if not session:
         raise LookupError("Intake session not found")
     if session["status"] != "active":
         raise ValueError("Intake session is already closed")
+
+    if lat is not None and lng is not None:
+        resolution = location_resolution or {"source": "user_pin", "precision": "pin"}
+        with conn.cursor() as cur:
+            cur.execute("UPDATE intake_sessions SET lat = %s, lng = %s, location_resolution = %s WHERE id = %s", (lat, lng, Jsonb(resolution), session_id))
+        session.update(lat=lat, lng=lng, location_resolution=resolution)
+        audit(conn, "citizen", "location_confirmed", "intake_session", session_id, {"lat": lat, "lng": lng, **resolution})
+    if district:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE intake_sessions SET district = %s WHERE id = %s", (district, session_id))
+        session["district"] = district
 
     masked_text, findings = mask_pii(text)
     audit(
@@ -218,7 +272,8 @@ def reply(conn: psycopg.Connection, session_id: str, text: str) -> dict[str, Any
     accumulated_raw = f"{session['accumulated_raw']}\n{text}"
     lat_present = session["lat"] is not None and session["lng"] is not None
 
-    followup = analyze(accumulated_masked, lat_present)
+    declared_dialect = (session.get("turns") or [{}])[0].get("dialect")
+    followup = enforce_location(analyze(accumulated_masked, lat_present, **({"dialect": declared_dialect} if declared_dialect else {})), lat_present)
 
     session["turns"] = turns
     session["accumulated_masked"] = accumulated_masked
@@ -247,7 +302,7 @@ def reply(conn: psycopg.Connection, session_id: str, text: str) -> dict[str, Any
             )
         return finalize(conn, session, incomplete_reason=None)
 
-    if current_turn >= settings.max_followup_turns:
+    if current_turn >= settings.max_followup_turns and lat_present:
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -273,7 +328,7 @@ def reply(conn: psycopg.Connection, session_id: str, text: str) -> dict[str, Any
             incomplete_reason=f"incomplete details after {current_turn} questions",
         )
 
-    next_turn = current_turn + 1
+    next_turn = min(current_turn + 1, settings.max_followup_turns) if not lat_present else current_turn + 1
     turns.append(
         {
             "role": "assistant",
@@ -323,6 +378,8 @@ def reply(conn: psycopg.Connection, session_id: str, text: str) -> dict[str, Any
         "done": False,
         "question": followup.next_question,
         "missing_fields": followup.missing_fields,
+        "language": followup.language,
+        "location_required": not lat_present,
     }
 
 

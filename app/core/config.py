@@ -2,10 +2,11 @@
 
 import json
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 ESCALATION_LABELS: dict[int, str] = {
     0: "Officer",
@@ -30,7 +31,11 @@ class Settings(BaseModel):
     google_api_key: str = os.getenv("GOOGLE_API_KEY", "")
     openai_api_key: str = os.getenv("OPENAI_API_KEY", "")
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.0-flash")
+    sarvam_api_key: str = os.getenv("SARVAM_API_KEY", "")
+    sarvam_stt_model: str = os.getenv("SARVAM_STT_MODEL", "saaras:v4")
+    sarvam_tts_model: str = os.getenv("SARVAM_TTS_MODEL", "bulbul:v4-flash")
+    sarvam_tts_speaker: str = os.getenv("SARVAM_TTS_SPEAKER", "aparna_hi_customer")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     gemini_embedding_model: str = os.getenv(
         "GEMINI_EMBEDDING_MODEL", "models/gemini-embedding-001"
     )
@@ -41,6 +46,14 @@ class Settings(BaseModel):
     stt_review_threshold: float = float(os.getenv("STT_REVIEW_THRESHOLD", "0.5"))
     stt_max_bytes: int = int(os.getenv("STT_MAX_BYTES", str(10 * 1024 * 1024)))
     cors_origins: str = os.getenv("CORS_ORIGINS", "http://localhost:5173")
+    geocoder_url: str = os.getenv("GEOCODER_URL", "https://photon.komoot.io/api/")
+    twilio_enabled: bool = os.getenv("TWILIO_ENABLED", "false").lower() == "true"
+    twilio_account_sid: str = Field(default=os.getenv("TWILIO_ACCOUNT_SID", ""), repr=False)
+    twilio_auth_token: str = Field(default=os.getenv("TWILIO_AUTH_TOKEN", ""), repr=False)
+    twilio_public_base_url: str = os.getenv("TWILIO_PUBLIC_BASE_URL", "").rstrip("/")
+    twilio_whatsapp_from: str = os.getenv("TWILIO_WHATSAPP_FROM", "")
+    twilio_phone_number: str = os.getenv("TWILIO_PHONE_NUMBER", "")
+    public_web_url: str = os.getenv("PUBLIC_WEB_URL", "").rstrip("/")
 
     embeddings_mode: str = os.getenv("EMBEDDINGS", "gemini").lower()
     cluster_window_days: int = int(os.getenv("CLUSTER_WINDOW_DAYS", "14"))

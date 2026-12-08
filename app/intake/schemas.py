@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+SpokenDialect = Literal["hi", "en", "awadhi", "bhojpuri", "hinglish"]
+
 
 class Category(str, Enum):
     """Fixed civic issue categories."""
@@ -18,6 +20,8 @@ class Category(str, Enum):
     power_fault = "power_fault"
     water_supply = "water_supply"
     water_leak = "water_leak"
+    public_building = "public_building"
+    anganwadi = "anganwadi"
     other = "other"
 
 
@@ -30,6 +34,16 @@ class Urgency(str, Enum):
     critical = "critical"
 
 
+class SupportingAction(BaseModel):
+    """Another civic responsibility, selected by category rather than invented desks."""
+
+    category: Category
+    summary: str = Field(min_length=1, max_length=1500)
+    reason: str = Field(min_length=1, max_length=1000)
+    evidence: str = Field(default="", max_length=2000)
+    confidence: float = Field(ge=0, le=1)
+
+
 class Issue(BaseModel):
     """Single civic issue extracted from a citizen complaint."""
 
@@ -38,6 +52,8 @@ class Issue(BaseModel):
     urgency: Urgency
     summary: str
     confidence: float = Field(ge=0.0, le=1.0)
+    routing_reason: str = Field(default="", max_length=1500)
+    supporting_actions: list[SupportingAction] = Field(default_factory=list, max_length=5)
 
 
 class Extraction(BaseModel):
@@ -45,7 +61,7 @@ class Extraction(BaseModel):
 
     issues: list[Issue] = Field(min_length=1)
     location_text: str | None = None
-    language: Literal["hi", "en", "hinglish", "other"]
+    language: Literal["hi", "en", "awadhi", "bhojpuri", "hinglish", "other"]
     overall_confidence: float = Field(ge=0.0, le=1.0)
 
 
@@ -59,4 +75,4 @@ class FollowUp(BaseModel):
     complete: bool
     missing_fields: list[MissingField] = Field(default_factory=list)
     next_question: str | None = None
-    language: Literal["hi", "en", "hinglish"]
+    language: SpokenDialect

@@ -350,7 +350,7 @@ def test_hindi_three_issue_split_and_pii_never_sent_to_llm(monkeypatch) -> None:
         "मेरा नाम सुरेश शर्मा है, फोन 9876543210, आधार 1234-5678-9012। "
         "आलमबाग चौराहा पर बड़ा गड्ढा है, नाली जाम है और स्ट्रीट लाइट खराब है।"
     )
-    resp = client.post("/grievance", json={"text": raw_text})
+    resp = client.post("/grievance", json={"text": raw_text, "lat": 26.82, "lng": 80.91})
     assert resp.status_code == 200
     data = resp.json()
 
@@ -406,7 +406,7 @@ def test_low_confidence_goes_to_review_queue_and_reroute(monkeypatch) -> None:
     )
 
     client = TestClient(app)
-    resp = client.post("/grievance", json={"text": "Something is broken near Gomti Nagar"})
+    resp = client.post("/grievance", json={"text": "Something is broken near Gomti Nagar", "lat": 26.85, "lng": 81.0})
     assert resp.status_code == 200
     data = resp.json()
     assert data["needs_review"] is True

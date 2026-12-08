@@ -1,48 +1,90 @@
-# JanSahayak AI — 5-Minute Live Demo Script
+# JanSahayak AI live demonstration
 
-## Pre-flight
-1. Ensure `.env` has `DATABASE_URL` (Supabase Session Pooler) and `LLM_PROVIDER=gemini` (with `GOOGLE_API_KEY`) or `LLM_PROVIDER=mock`.
-2. Seed the Kanpur dataset (150 complaints, 3 wards, 15-task water cluster, 3-repair `Road-GT-Rd-07`):
-   ```powershell
-   .\.venv\Scripts\python.exe -m db.seed --mock
-   ```
-3. Generate the 4 EXIF demo photos (`tests/assets/photos/*.jpg`):
-   ```powershell
-   .\.venv\Scripts\python.exe -m tests.assets.make_photos
-   ```
-4. Start the API server and open Swagger UI at `http://127.0.0.1:8000/docs`:
-   ```powershell
-   .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
-   ```
+## Start and prepare
 
----
+1. Configure the backend `.env` as described in `README.md`.
+2. Apply additive database changes: `.venv/bin/python -m db.migrate`.
+3. Start both services: `python3 run.py`. Stop existing processes on 8000/5173 first.
+4. Open `http://localhost:5173`. API docs are at `http://127.0.0.1:8000/docs`.
+5. Run tests before filming. Have a public-infrastructure photo and a consented
+   Hindi/Awadhi recording ready. Use the actual judging rubric and video outline
+   in `docs/HACKATHON_SUBMISSION.md`.
 
-## Step 1 (0:00–1:00) — Conversational Hindi Intake + PII Masking + Task Split
-- **Endpoint**: `POST /intake/start`
-  - Body: `{"text": "सड़क पर गड्ढा है और स्ट्रीट लाइट बंद है, 2 दिन से दिक्कत है"}`
-  - **Expected**: `done: false`, 1 polite Hindi follow-up question asking for location (`missing_fields: ["location"]`).
-- **Endpoint**: `POST /intake/{session_id}/reply`
-  - Body: `{"text": "काकादेव मेन रोड के पास, मेरा फोन 9876543210, आधार 1234 5678 9012"}`
-  - **Expected**: `done: true`, `public_id: "JS-..."`, 2 routed tasks (`A` → `PWD`, `B` → `ELEC`). Phone/Aadhaar are masked (`<PHONE>`, `<AADHAAR>`) before any LLM call.
+## Citizen intake
 
-## Step 2 (1:00–2:00) — Geo-Semantic Duplicate Clustering
-- **Endpoint**: `POST /grievance`
-  - Body: `{"text": "काकादेव में सुबह से पानी नहीं आ रहा है", "lat": 26.4525, "lng": 80.2921}`
-  - **Expected**: Joins the existing Kakadeo water-supply cluster (`GET /clusters` shows `size: 16`), keeping its own `public_id` while boosting priority for all 16 tasks.
+- Type: “There is no water supply in Govind Nagar, B Block, since yesterday
+  morning. Please inspect the blocked pipe. No immediate safety emergency.”
+- Voice: select the spoken dialect, record/upload, and edit the transcript before
+  confirming. Explain that Awadhi quality is not validated merely by selecting it.
+- Photo: upload a JPEG/PNG up to 5 MB; generate a draft, inspect observations and
+  uncertainty, edit the text and add district/address or a map pin.
+- The system may ask a follow-up. Submit the missing information; keep the
+  returned `JS-...` reference. Photo drafts and voice previews do not create cases.
 
-## Step 3 (2:00–3:00) — Deterministic Priority & SLA Escalation
-- **Endpoint**: `POST /priority/refresh` then `GET /tasks?sort=priority`
-  - **Expected**: Tasks sorted by `priority_score DESC` with transparent `priority_breakdown` (`severity`, `cluster_bonus`, `age_bonus`, `recurrence_bonus`, `overdue_bonus`), `sla_due_at`, and `overdue` flags.
+## Track, act and verify
 
-## Step 4 (3:00–4:00) — Root-Cause Recurrence Detection
-- **Endpoint**: `POST /rootcause/run` then `GET /rootcause/alerts`
-  - **Expected**: `Road-GT-Rd-07` is flagged with recurrence score and an AI-drafted hypothesis labeled `"AI-generated suggestion: officer to confirm"`.
-- **Endpoint**: `POST /rootcause/alerts/{id}/decision`
-  - Body: `{"decision": "accept", "officer": "eng_kanpur", "note": "Schedule sub-base inspection"}`
-  - **Expected**: Status becomes `"accepted"` and logged to `audit_log`.
+- Open the returned tracking link. Show separate child tasks, the configured desk,
+  the SLA target and history. A historical interval appears only with sufficient
+  comparable verified closures; do not promise a resolution date from a model.
+- Open Officer workspace. Search the reference, open a task, inspect priority
+  components, assign a team, select in-progress and save an action note.
+- Correct the desk or request another department’s assistance when appropriate.
+  Escalation requires a reason. Uncertain classifications enter the review inbox.
+- Upload before/after evidence. Metadata and vision are signals, not allegations.
+  Citizen confirmation and evidence determine closure; unresolved cases reopen.
 
-## Step 5 (4:00–5:00) — Adaptive Pre-Closure Verification
-- **Endpoint**: `POST /tasks/{id}/evidence` (`kind="after"`, upload `after_wrong_location.jpg`)
-  - **Expected**: `outcome: "review"` with reason `"Photo GPS is inconsistent with complaint location..."`.
-- **Endpoint**: `POST /tasks/{id}/evidence` (`kind="after"`, upload `after_good.jpg`) + `POST /tasks/{id}/citizen-confirm` (`{"resolved": true}`)
-  - **Expected**: `outcome: "approve"` and task closes.
+## Intelligence and quality
+
+- Filter Intelligence by populated district/category. Show daily arrivals versus
+  recorded closures, backlog age, department workload and weekly demand changes.
+- Inspect related complaints. Each citizen keeps their own reference.
+- Run recurrence detection if repeat-repair data exists; hypotheses are suggestions
+  and require officer acceptance/rejection with a note.
+- Quality & trust accepts consented recordings with human references, computes WER
+  and saves aggregate metrics. A live classification benchmark also measures
+  expected-desk inclusion, critical recall and model analysis latency. Export the
+  real results. Synthetic starter examples are not field-validation evidence.
+
+## Optional existing synthetic dataset
+
+`db.seed` remains available for deliberate demo preparation. It writes many records
+and uses deterministic fake embeddings in mock mode. Use a separate demo database,
+not a live citizen dataset. Never describe this dataset as actual government data.
+
+```sh
+.venv/bin/python -m db.seed --mock
+```
+
+See `ARCHITECTURE.md` for current limits and production requirements.
+
+### Coordinated-department demonstration
+
+Use a complaint that explicitly describes both responsibilities: “A leaking water
+main has washed away the road surface and left a large pothole. Please fix the
+pipe and restore the road.” Confirm its location. Show WATER and PWD work under
+one complaint reference, with the routing explanation. In the officer drawer,
+enter an acting officer and action reason, select additional departments and use
+“Send to selected departments.” Show the linked work and the destination queues;
+repeat to demonstrate that active referrals are reused. Select “District admin”
+and escalate, then show the authority filter and audit timeline. Clarify that
+the demo uses self-reported officers and internal queues, not authenticated
+government accounts or external dispatch. Do not claim this single example
+establishes general routing accuracy.
+
+### Optional WhatsApp and call intake demonstration
+
+Only include live carrier interaction after the sender/phone number and public
+HTTPS backend are configured and tested with your own consented participant.
+Before that, show `/admin/channels` honestly as awaiting external activation and
+use the saved signed-webhook database test as engineering evidence.
+
+WhatsApp: send a complaint about a leaking main damaging the road, consent to AI,
+confirm any voice/photo draft, and share the issue pin or select the grounded map
+candidate. Show the returned reference and WATER/PWD tasks in the officer portal,
+including the WhatsApp source label and compact location box.
+
+Phone: call the configured number, consent/select a language, record the issue,
+confirm the spoken transcript and select the location. Stay on the line until the
+reference is read. Show that the phone-call complaint reaches the same desk
+queues and tracking page. Do not claim an SMS was sent or a live call succeeded
+when demonstrating only mocked webhook tests. Regional audio remains a trial.

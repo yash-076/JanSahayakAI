@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from app.core.db import get_conn
 from app.routing.escalation import escalate_up, refer_to_department
+from app.routing.coordination import refer_many
 from app.routing.priority import refresh_all
 from app.routing.service import (
     get_department_stats,
@@ -23,16 +24,35 @@ router = APIRouter()
 class EscalateRequest(BaseModel):
     """Request payload for manual upward escalation."""
 
-    officer: str = Field(min_length=1)
-    reason: str
+    officer: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    reason: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    target_level: int | None = Field(default=None, ge=1, le=3)
 
 
 class ReferRequest(BaseModel):
     """Request payload for referring a task to another department."""
 
-    officer: str = Field(min_length=1)
+    officer: str = Field(min_length=1, max_length=100, pattern=r"\S")
     to_department_code: str = Field(min_length=1)
-    reason: str
+    reason: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
+class ReferManyRequest(BaseModel):
+    officer: str = Field(min_length=1, max_length=100, pattern=r"\S")
+    department_codes: list[str] = Field(min_length=1, max_length=10)
+    reason: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+
+
+@router.post("/tasks/{task_id}/refer-many")
+def refer_to_multiple_departments(task_id: int, payload: ReferManyRequest) -> dict[str, Any]:
+    """Create coordinated work for all selected desks in one transaction."""
+    with get_conn() as conn:
+        try:
+            return refer_many(conn, task_id, payload.officer, payload.department_codes, payload.reason)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
 
 @router.get("/tasks")
@@ -73,6 +93,7 @@ def escalate_task_endpoint(task_id: int, payload: EscalateRequest) -> dict[str, 
                 task_id=task_id,
                 officer=payload.officer,
                 reason=payload.reason,
+                **({"target_level": payload.target_level} if payload.target_level is not None else {}),
             )
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

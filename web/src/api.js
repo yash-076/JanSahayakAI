@@ -1,15 +1,21 @@
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/$/, "");
+const BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
+).replace(/\/$/, "");
 
 async function request(path, options = {}) {
   let res;
   try {
     res = await fetch(`${BASE_URL}${path}`, options);
-  } catch {
-    throw new Error("Unable to reach the server. Please check your connection and try again.");
+  } catch (error) {
+    if (error.name === "AbortError") throw error;
+    throw new Error(
+      "Unable to reach the server. Please check your connection and try again.",
+    );
   }
 
   let payload = null;
   const contentType = res.headers.get("content-type") || "";
+  if (res.ok && contentType.startsWith("audio/")) return res.blob();
   if (contentType.includes("application/json")) {
     try {
       payload = await res.json();
@@ -19,13 +25,30 @@ async function request(path, options = {}) {
   }
 
   if (!res.ok) {
+    if (payload?.code === "location_required") throw new Error(payload.detail);
+    if (res.status >= 500 && typeof payload?.detail === "string") {
+      throw new Error(payload.detail);
+    }
     if (res.status === 404) {
-      throw new Error(payload?.detail || "Record not found. Please check the ID and try again.");
+      throw new Error(
+        payload?.detail ||
+          "Record not found. Please check the ID and try again.",
+      );
     }
     if (res.status === 400) {
-      throw new Error(payload?.detail || "Please check your input and try again.");
+      throw new Error(
+        payload?.detail || "Please check your input and try again.",
+      );
     }
-    throw new Error("Something went wrong on our end. Please try again in a moment.");
+    if (res.status === 409)
+      throw new Error(
+        payload?.detail || "This record has changed. Please refresh.",
+      );
+    if (res.status === 422)
+      throw new Error("Please check all required fields and file limits.");
+    throw new Error(
+      "Something went wrong on our end. Please try again in a moment.",
+    );
   }
 
   return payload;
@@ -39,13 +62,60 @@ function jsonBody(data) {
 }
 
 export const api = {
+  channelStatus: () => request("/channels/status"),
+  resolveLocation: (text, district) =>
+    request("/location/resolve", {
+      method: "POST",
+      ...jsonBody({ text, district: district || null }),
+    }),
+  catalog: () => request("/catalog"),
+  overview: ({ district = "", category = "", days = 14 } = {}) =>
+    request(
+      `/intelligence/overview?${new URLSearchParams({ ...(district && { district }), ...(category && { category }), days })}`,
+    ),
+  estimate: (id) => request(`/tasks/${id}/estimate`),
+  workflow: (id) => request(`/tasks/${id}/workflow`),
+  updateWorkflow: (id, data) =>
+    request(`/tasks/${id}/workflow`, { method: "POST", ...jsonBody(data) }),
+  timeline: (id) => request(`/grievance/${encodeURIComponent(id)}/timeline`),
+  qualityRuns: () => request("/quality/runs"),
+  evaluateTranscripts: (data) =>
+    request("/quality/transcripts", { method: "POST", ...jsonBody(data) }),
+  benchmarkRouting: (samples) =>
+    request("/quality/routing", { method: "POST", ...jsonBody({ samples }) }),
+  transcribeAudio: (blob, filename, language_hint, dialect) => {
+    const form = new FormData();
+    form.append("audio", blob, filename);
+    form.append("language_hint", language_hint);
+    form.append("dialect", dialect);
+    return request("/speech/transcribe", { method: "POST", body: form });
+  },
+  analyzePhoto: (image, caption, language) => {
+    const form = new FormData();
+    form.append("image", image);
+    form.append("caption", caption);
+    form.append("language", language);
+    return request("/intake/photo/analyze", { method: "POST", body: form });
+  },
+  synthesizeSpeech: (text, language, signal) =>
+    request("/speech/synthesize", {
+      method: "POST",
+      ...jsonBody({ text, language }),
+      signal,
+    }),
   health: () => request("/health"),
   healthDb: () => request("/health/db"),
 
   // Conversational intake (text & audio)
   intakeStart: (data) =>
     request("/intake/start", { method: "POST", ...jsonBody(data) }),
-  intakeStartAudio: ({ audioBlob, filename = "complaint.webm", lat, lng, language_hint }) => {
+  intakeStartAudio: ({
+    audioBlob,
+    filename = "complaint.webm",
+    lat,
+    lng,
+    language_hint,
+  }) => {
     const fd = new FormData();
     fd.append("audio", audioBlob, filename);
     if (lat != null) fd.append("lat", String(lat));
@@ -58,7 +128,10 @@ export const api = {
       method: "POST",
       ...jsonBody(data),
     }),
-  intakeReplyAudio: (sessionId, { audioBlob, filename = "reply.webm", language_hint }) => {
+  intakeReplyAudio: (
+    sessionId,
+    { audioBlob, filename = "reply.webm", language_hint },
+  ) => {
     const fd = new FormData();
     fd.append("audio", audioBlob, filename);
     if (language_hint) fd.append("language_hint", language_hint);
@@ -72,7 +145,14 @@ export const api = {
   // Direct grievance & tracking
   createGrievance: (data) =>
     request("/grievance", { method: "POST", ...jsonBody(data) }),
-  createGrievanceAudio: ({ audioBlob, filename = "grievance.webm", lat, lng, location_text, language_hint }) => {
+  createGrievanceAudio: ({
+    audioBlob,
+    filename = "grievance.webm",
+    lat,
+    lng,
+    location_text,
+    language_hint,
+  }) => {
     const fd = new FormData();
     fd.append("audio", audioBlob, filename);
     if (lat != null) fd.append("lat", String(lat));
@@ -81,7 +161,8 @@ export const api = {
     if (language_hint) fd.append("language_hint", language_hint);
     return request("/grievance/audio", { method: "POST", body: fd });
   },
-  getGrievance: (publicId) => request(`/grievance/${encodeURIComponent(publicId)}`),
+  getGrievance: (publicId) =>
+    request(`/grievance/${encodeURIComponent(publicId)}`),
 
   // Review queue, tasks, priority, escalations
   getReviewQueue: () => request("/review-queue"),
@@ -99,6 +180,11 @@ export const api = {
   refreshPriority: () => request("/priority/refresh", { method: "POST" }),
   escalateTask: (taskId, data) =>
     request(`/tasks/${taskId}/escalate`, { method: "POST", ...jsonBody(data) }),
+  referMany: (taskId, data) =>
+    request(`/tasks/${taskId}/refer-many`, {
+      method: "POST",
+      ...jsonBody(data),
+    }),
   referTask: (taskId, data) =>
     request(`/tasks/${taskId}/refer`, { method: "POST", ...jsonBody(data) }),
   getTaskEscalations: (taskId) => request(`/tasks/${taskId}/escalations`),
@@ -109,7 +195,10 @@ export const api = {
   getClusters: () => request("/clusters"),
   getCluster: (clusterId) => request(`/clusters/${clusterId}`),
   setClusterStatus: (clusterId, data) =>
-    request(`/clusters/${clusterId}/status`, { method: "POST", ...jsonBody(data) }),
+    request(`/clusters/${clusterId}/status`, {
+      method: "POST",
+      ...jsonBody(data),
+    }),
 
   // Verification
   uploadEvidence: (taskId, { kind, file }) => {
@@ -128,7 +217,9 @@ export const api = {
   // Root-cause alerts
   runRootcause: () => request("/rootcause/run", { method: "POST" }),
   getRootcauseAlerts: (status) =>
-    request(`/rootcause/alerts${status ? `?status=${encodeURIComponent(status)}` : ""}`),
+    request(
+      `/rootcause/alerts${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+    ),
   decideRootcauseAlert: (alertId, data) =>
     request(`/rootcause/alerts/${alertId}/decision`, {
       method: "POST",

@@ -67,7 +67,7 @@ def test_clean_audio_routes_normally_for_session_and_oneshot(monkeypatch) -> Non
     r_start = client.post(
         "/intake/start-audio",
         files={"audio": ("start.webm", b"fake-webm-bytes", "audio/webm")},
-        data={"language_hint": "hi"},
+        data={"language_hint": "hi", "lat": "26.452", "lng": "80.292"},
     )
     assert r_start.status_code == 200
     sdata = r_start.json()
@@ -92,7 +92,7 @@ def test_clean_audio_routes_normally_for_session_and_oneshot(monkeypatch) -> Non
     r_one = client.post(
         "/grievance/audio",
         files={"audio": ("oneshot.mp3", b"fake-mp3-bytes", "audio/mpeg")},
-        data={"location_text": "Kakadeo"},
+        data={"location_text": "Kakadeo", "lat": "26.452", "lng": "80.292"},
     )
     assert r_one.status_code == 200
     assert r_one.json()["public_id"] == "JS-1001"
@@ -128,6 +128,7 @@ def test_low_confidence_stt_requires_confirmation_or_flags_review(monkeypatch) -
     r_one = client.post(
         "/grievance/audio",
         files={"audio": ("garbled.opus", b"garbled-audio", "audio/opus")},
+        data={"lat": "26.452", "lng": "80.292"},
     )
     assert r_one.status_code == 200
     assert r_one.json()["needs_review"] is True
@@ -153,5 +154,6 @@ def test_unsupported_or_oversized_audio_rejected(monkeypatch) -> None:
     r_big = client.post(
         "/grievance/audio",
         files={"audio": ("huge.webm", b"x" * 2048, "audio/webm")},
+        data={"lat": "26.452", "lng": "80.292"},
     )
     assert r_big.status_code == 400

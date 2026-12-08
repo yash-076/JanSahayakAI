@@ -1,6 +1,6 @@
 """FastAPI routes for geo-semantic duplicate clusters."""
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -14,7 +14,7 @@ router = APIRouter()
 class ClusterStatusRequest(BaseModel):
     """Request payload for updating a cluster's work-order status."""
 
-    status: str = Field(min_length=1)
+    status: Literal["open", "scheduled", "in_progress", "closed"]
     officer: str = Field(min_length=1)
 
 
@@ -41,12 +41,12 @@ def set_cluster_status(
 ) -> dict[str, Any]:
     """Update cluster status and propagate it to every linked task."""
     with get_conn() as conn:
-        result = update_cluster_status(
-            conn,
-            cluster_id=cluster_id,
-            status=payload.status,
-            officer=payload.officer,
-        )
+        try:
+            result = update_cluster_status(
+                conn, cluster_id=cluster_id, status=payload.status, officer=payload.officer,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
     if not result:
         raise HTTPException(status_code=404, detail="Cluster not found")
     return result

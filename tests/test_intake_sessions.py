@@ -53,6 +53,12 @@ class _FakeSessionCursor:
         elif q.startswith("SELECT * FROM intake_sessions WHERE id = %s"):
             row = self._db.sessions.get(params[0])
             self._one = dict(row) if row else None
+        elif q.startswith("UPDATE intake_sessions SET lat = %s"):
+            lat, lng, resolution, sid = params
+            self._db.sessions[sid].update(lat=lat, lng=lng, location_resolution=resolution.obj)
+        elif q.startswith("UPDATE grievances SET location_resolution = %s"):
+            resolution, gid = params
+            next(row for row in self._db.grievances if row["id"] == gid)["location_resolution"] = resolution.obj
         elif q.startswith("SELECT id AS session_id"):
             row = self._db.sessions.get(params[0])
             if row:
@@ -274,7 +280,7 @@ def test_complete_complaint_finishes_immediately(monkeypatch) -> None:
     client = TestClient(app)
     resp = client.post(
         "/intake/start",
-        json={"text": "हजरतगंज में 3 दिन से बड़ा गड्ढा है, गाड़ियां गिर रही हैं"},
+        json={"text": "हजरतगंज में 3 दिन से बड़ा गड्ढा है, गाड़ियां गिर रही हैं", "lat": 26.85, "lng": 80.94},
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -323,7 +329,7 @@ def test_missing_location_asks_once_then_completes_and_masks_pii(monkeypatch) ->
     # Reply includes phone + Aadhaar — neither may ever reach FollowUp or Extraction LLM.
     reply_resp = client.post(
         f"/intake/{sid}/reply",
-        json={"text": "हजरतगंज चौराहा के पास, मेरा फोन 9876543210 और आधार 1234 5678 9012"},
+        json={"text": "हजरतगंज चौराहा के पास, मेरा फोन 9876543210 और आधार 1234 5678 9012", "lat": 26.85, "lng": 80.94},
     )
     assert reply_resp.status_code == 200
     rdata = reply_resp.json()
@@ -350,8 +356,8 @@ def test_missing_location_asks_once_then_completes_and_masks_pii(monkeypatch) ->
     assert "followup_reply" in actions
 
 
-def test_pata_nahi_stops_after_max_turns_with_needs_review(monkeypatch) -> None:
-    """(c) Repeated 'pata nahi' replies stop after MAX_FOLLOWUP_TURNS and set needs_review=true."""
+def test_pata_nahi_cannot_skip_mandatory_location(monkeypatch) -> None:
+    """No location means no grievance, even when the maximum turn count is reached."""
     db = _FakeSessionDB()
     monkeypatch.setattr("app.intake.router.get_conn", db.connect)
     monkeypatch.setattr(settings, "llm_provider", "mock")
@@ -374,7 +380,7 @@ def test_pata_nahi_stops_after_max_turns_with_needs_review(monkeypatch) -> None:
     assert r0.json()["done"] is False
     sid = r0.json()["session_id"]
 
-    # Turn 1 -> 2, Turn 2 -> 3, Turn 3 -> finalize (hard stop at MAX_FOLLOWUP_TURNS=3)
+    # The general question limit never waives a mandatory location.
     r1 = client.post(f"/intake/{sid}/reply", json={"text": "pata nahi"})
     assert r1.json()["done"] is False
     r2 = client.post(f"/intake/{sid}/reply", json={"text": "pata nahi"})
@@ -382,6 +388,7 @@ def test_pata_nahi_stops_after_max_turns_with_needs_review(monkeypatch) -> None:
     r3 = client.post(f"/intake/{sid}/reply", json={"text": "pata nahi"})
     assert r3.status_code == 200
     final_data = r3.json()
-    assert final_data["done"] is True
-    assert final_data["needs_review"] is True
-    assert "incomplete details after 3 questions" in db.grievances[0]["review_reason"]
+    assert final_data["done"] is False
+    assert final_data["location_required"] is True
+    assert final_data["missing_fields"] == ["location"]
+    assert db.grievances == []

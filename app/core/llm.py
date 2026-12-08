@@ -1,12 +1,16 @@
 """LLM provider factory and mock registry for structured output."""
 
 from collections.abc import Callable
+import logging
 from typing import Any, TypeVar
 
 from langchain_core.runnables import Runnable, RunnableLambda
 from pydantic import BaseModel
 
 from app.core.config import settings
+from app.core.errors import AIServiceUnavailable
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -27,6 +31,8 @@ def get_chat_model() -> Any:
         return ChatGoogleGenerativeAI(
             model=settings.gemini_model,
             google_api_key=settings.google_api_key,
+            timeout=30,
+            max_retries=2,
         )
     if provider == "openai":
         from langchain_openai import ChatOpenAI
@@ -34,6 +40,8 @@ def get_chat_model() -> Any:
         return ChatOpenAI(
             model=settings.openai_model,
             api_key=settings.openai_api_key,
+            timeout=30,
+            max_retries=1,
         )
     raise ValueError(
         f"Unsupported chat model provider '{provider}'. Expected 'gemini' or 'openai'."
@@ -58,7 +66,20 @@ def get_structured(schema: type[T]) -> Runnable[Any, T]:
 
         return RunnableLambda(_invoke)
 
-    return get_chat_model().with_structured_output(schema)
+    def _invoke_provider(inp: Any) -> T:
+        try:
+            result = get_chat_model().with_structured_output(schema).invoke(inp)
+            if isinstance(result, schema):
+                return result
+            return schema.model_validate(result)
+        except Exception as exc:
+            # Provider exception text can contain request data or credentials.
+            logger.warning("AI request failed: %s", type(exc).__name__)
+            raise AIServiceUnavailable(
+                "The AI service is temporarily unavailable. Please try again shortly."
+            ) from exc
+
+    return RunnableLambda(_invoke_provider)
 
 
 def get_embeddings_model() -> Any:

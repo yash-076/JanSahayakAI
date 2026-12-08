@@ -19,7 +19,7 @@ def assign_cluster(conn: psycopg.Connection, task_id: int) -> dict[str, Any]:
                    t.cluster_id, t.created_at,
                    (t.embedding IS NOT NULL) AS has_embedding,
                    t.embedding::text AS embedding_text,
-                   g.ward_id, g.location
+                   g.ward_id, g.location, g.location_resolution
             FROM tasks t
             JOIN grievances g ON g.id = t.grievance_id
             WHERE t.id = %s
@@ -43,6 +43,9 @@ def assign_cluster(conn: psycopg.Connection, task_id: int) -> dict[str, Any]:
         if task["location"] is None:
             return {"task_id": task_id, "cluster_id": None, "reason": "no_location"}
 
+        if (task.get("location_resolution") or {}).get("precision", "pin") not in {"pin", "landmark"}:
+            return {"task_id": task_id, "cluster_id": None, "reason": "approximate_location"}
+
         cur.execute(
             """
             SELECT t2.id, t2.cluster_id,
@@ -53,6 +56,7 @@ def assign_cluster(conn: psycopg.Connection, task_id: int) -> dict[str, Any]:
               AND t2.category = %s
               AND t2.created_at >= %s - (%s * INTERVAL '1 day')
               AND g2.location IS NOT NULL
+              AND COALESCE(g2.location_resolution->>'precision', 'pin') IN ('pin', 'landmark')
               AND ST_DWithin(g2.location, %s::geography, %s)
               AND t2.embedding IS NOT NULL
               AND (t2.embedding <=> %s::vector) < %s
@@ -230,6 +234,8 @@ def update_cluster_status(
     officer: str,
 ) -> dict[str, Any] | None:
     """Propagate a cluster's work-order status to all linked tasks and log one audit entry."""
+    if status == "closed":
+        raise ValueError("Close each task through evidence verification and citizen confirmation before closing a cluster.")
     with conn.cursor() as cur:
         cur.execute(
             "UPDATE clusters SET status = %s WHERE id = %s RETURNING id, status",
@@ -243,7 +249,7 @@ def update_cluster_status(
             """
             UPDATE tasks
             SET status = %s
-            WHERE cluster_id = %s
+            WHERE cluster_id = %s AND status != 'closed'
             RETURNING id, grievance_id
             """,
             (status, cluster_id),

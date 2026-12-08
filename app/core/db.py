@@ -18,7 +18,7 @@ def get_conn() -> Iterator[psycopg.Connection]:
             "DATABASE_URL is empty. Set DATABASE_URL in your .env file before connecting."
         )
 
-    conn = psycopg.connect(settings.database_url, row_factory=dict_row)
+    conn = psycopg.connect(settings.database_url, row_factory=dict_row, connect_timeout=10)
     try:
         yield conn
         conn.commit()

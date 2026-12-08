@@ -82,6 +82,14 @@ class _FakePrioCursor:
         elif q.startswith("SELECT * FROM tasks WHERE id = %s"):
             t = next((x for x in self._db.tasks if x["id"] == params[0]), None)
             self._one = dict(t) if t else None
+        elif q.startswith("SELECT id, status FROM grievances WHERE id = %s"):
+            self._one = next((dict(g) for g in self._db.grievances if g["id"] == params[0]), None)
+        elif q.startswith("SELECT * FROM tasks WHERE related_task_id = %s"):
+            self._one = next((dict(t) for t in self._db.tasks if t.get("related_task_id") == params[0] and t["department_code"] == params[1] and t["status"] != "closed"), None)
+        elif q.startswith("SELECT suffix FROM tasks WHERE grievance_id = %s"):
+            self._many = [{"suffix": t["suffix"]} for t in self._db.tasks if t["grievance_id"] == params[0]]
+        elif q.startswith("UPDATE tasks SET routing_reason = %s"):
+            next(t for t in self._db.tasks if t["id"] == params[1])["routing_reason"] = params[0]
         elif q.startswith("SELECT code FROM departments WHERE code = %s"):
             self._one = {"code": params[0]} if params[0] in self._db.departments else None
         elif q.startswith("SELECT COUNT(*) AS cnt FROM tasks WHERE grievance_id = %s"):
@@ -159,11 +167,11 @@ class _FakePrioCursor:
                         "created_at": datetime.now(timezone.utc),
                     }
             else:
-                task_id, from_dept, to_dept, reason, actor = params
+                task_id, kind, from_dept, to_dept, reason, actor = params
                 row = {
                     "id": eid,
                     "task_id": task_id,
-                    "kind": "referral",
+                    "kind": kind,
                     "from_level": None,
                     "to_level": None,
                     "from_department": from_dept,
@@ -388,11 +396,11 @@ def test_manual_escalate_referral_and_endpoints(monkeypatch) -> None:
 
     client = TestClient(app)
 
-    # Empty reason -> 400
+    # Empty reason is rejected at request validation
     bad_esc = client.post(
         f"/tasks/{t_orig['id']}/escalate", json={"officer": "ravi", "reason": "  "}
     )
-    assert bad_esc.status_code == 400
+    assert bad_esc.status_code == 422
 
     # Valid escalate_up from L1 -> L2 -> L3 -> cap error
     r_esc2 = client.post(
@@ -452,3 +460,38 @@ def test_manual_escalate_referral_and_endpoints(monkeypatch) -> None:
     # Every escalation wrote an escalations row and an audit_log entry
     assert any(a["action"] == "manual_escalated" for a in db.audit_log)
     assert any(a["action"] == "referred" for a in db.audit_log)
+
+
+def test_multi_department_referrals_and_selected_authority(monkeypatch):
+    """One reference, distinct desks, idempotent repeats and strictly upward escalation."""
+    db = _FakePrioDB()
+    monkeypatch.setattr("app.routing.router.get_conn", db.connect)
+    original = db.add_task(department="WATER")
+    client = TestClient(app)
+    payload = {"officer": "district_officer", "department_codes": ["PWD", "ELEC", "PWD"],
+               "reason": "Road washed away; exposed electrical cable needs inspection"}
+    result = client.post(f"/tasks/{original['id']}/refer-many", json=payload)
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert (data["created"], data["reused"]) == (2, 0)
+    assert {t["department_code"] for t in data["tasks"]} == {"PWD", "ELEC"}
+    assert {t["related_task_id"] for t in data["tasks"]} == {original["id"]}
+    assert {t["grievance_id"] for t in data["tasks"]} == {original["grievance_id"]}
+    repeated = client.post(f"/tasks/{original['id']}/refer-many", json=payload).json()
+    assert (repeated["created"], repeated["reused"]) == (0, 2)
+    assert len(db.tasks) == 3
+    assert len({t["suffix"] for t in db.tasks}) == 3
+    assert original["department_code"] == "WATER"
+    assert original["status"] == "open"
+    upward = client.post(f"/tasks/{original['id']}/escalate", json={"officer":"district_officer", "reason":"Needs district coordination", "target_level":2})
+    assert upward.status_code == 200
+    assert upward.json()["escalation_label"] == "District admin"
+    for level in [1, 2]:
+        assert client.post(f"/tasks/{original['id']}/escalate", json={"officer":"district_officer", "reason":"No downgrade", "target_level":level}).status_code == 400
+    assert any(event["action"] == "referral_reused" for event in db.audit_log)
+    conn = _FakePrioConn(db)
+    assert not close_task(conn, original["id"], "test")["parent_closed"]
+    for index, task in enumerate(data["tasks"]):
+        assert close_task(conn, task["id"], "test")["parent_closed"] == (index == 1)
+    assert client.post(f"/tasks/{original['id']}/escalate", json={"officer":"district_officer", "reason":"Already closed", "target_level":3}).status_code == 400
+    assert client.post(f"/tasks/{original['id']}/refer-many", json=payload).status_code == 400

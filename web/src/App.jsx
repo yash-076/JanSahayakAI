@@ -1,57 +1,64 @@
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
-import { LangProvider, useLang } from "./context/LangContext";
-import Citizen from "./pages/Citizen";
-import Officer from "./pages/Officer";
-import Admin from "./pages/Admin";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { LangProvider } from "./context/LangContext";
+import Citizen from "./features/intake/CitizenPage";
+import Officer from "./features/cases/OfficerPage";
+import Admin from "./features/intelligence/IntelligencePage";
+import TrackSection from "./features/tracking/TrackingPage";
+import Quality from "./features/quality/QualityPage";
+import ChannelsPage from "./features/channels/ChannelsPage";
+import PortalHome from "./layouts/PortalHome";
+import CitizenLayout from "./layouts/CitizenLayout";
+import OfficerLayout from "./layouts/OfficerLayout";
+import AdminLayout from "./layouts/AdminLayout";
 
-function Shell() {
-  const { lang, toggleLang, t } = useLang();
-
-  return (
-    <>
-      <header className="topbar">
-        <div className="brand">
-          <span className="brand-title">JanSahayak AI · जनसहायक</span>
-          <span className="brand-sub">
-            {t("Uttar Pradesh Civic Grievance Portal", "उत्तर प्रदेश नागरिक शिकायत पोर्टल")}
-          </span>
-        </div>
-
-        <div className="topbar-controls">
-          <nav className="nav-pills" aria-label="Role switcher">
-            <NavLink to="/citizen" className={({ isActive }) => `nav-pill ${isActive ? "active" : ""}`}>
-              {t("Citizen", "नागरिक")}
-            </NavLink>
-            <NavLink to="/officer" className={({ isActive }) => `nav-pill ${isActive ? "active" : ""}`}>
-              {t("Officer", "अधिकारी")}
-            </NavLink>
-            <NavLink to="/admin" className={({ isActive }) => `nav-pill ${isActive ? "active" : ""}`}>
-              {t("Admin", "प्रशासन")}
-            </NavLink>
-          </nav>
-
-          <button type="button" className="lang-btn" onClick={toggleLang}>
-            {lang === "hi" ? "English" : "हिन्दी"}
-          </button>
-        </div>
-      </header>
-
-      <main className="container">
-        <Routes>
-          <Route path="/" element={<Navigate to="/citizen" replace />} />
-          <Route path="/citizen" element={<Citizen />} />
-          <Route path="/officer" element={<Officer />} />
-          <Route path="/admin" element={<Admin />} />
-        </Routes>
-      </main>
-    </>
-  );
+function LegacyRedirect({ to }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${to}${search}${hash}`} replace />;
 }
-
 export default function App() {
   return (
     <LangProvider>
-      <Shell />
+      <Routes>
+        <Route path="/" element={<PortalHome />} />
+        <Route path="/citizen" element={<CitizenLayout />}>
+          <Route index element={<Citizen />} />
+          <Route path="track" element={<TrackSection />} />
+        </Route>
+        <Route path="/officer" element={<OfficerLayout />}>
+          <Route index element={<Officer key="work" />} />
+          <Route
+            path="review"
+            element={<Officer key="review" initialTab="reviews" />}
+          />
+          <Route
+            path="escalations"
+            element={<Officer key="escalations" initialAuthority="escalated" />}
+          />
+        </Route>
+        <Route path="/admin" element={<AdminLayout />}>
+          <Route index element={<Admin key="overview" />} />
+          <Route
+            path="clusters"
+            element={<Admin key="clusters" initialTab="clusters" />}
+          />
+          <Route
+            path="patterns"
+            element={<Admin key="patterns" initialTab="rootcause" />}
+          />
+          <Route
+            path="audit"
+            element={<Admin key="audit" initialTab="audit" />}
+          />
+          <Route path="quality" element={<Quality />} />
+          <Route path="channels" element={<ChannelsPage />} />
+        </Route>
+        <Route path="/track" element={<LegacyRedirect to="/citizen/track" />} />
+        <Route
+          path="/quality"
+          element={<LegacyRedirect to="/admin/quality" />}
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </LangProvider>
   );
 }

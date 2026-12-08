@@ -13,9 +13,10 @@ _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 
 # Hindi, Hinglish, and English name-introduction patterns.
 _NAME_PATTERNS = [
-    re.compile(r"(?i)\b(?:my name is|i am|this is|name\s*:)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})"),
-    re.compile(r"(?i)\b(?:mera naam|main|mai)\s+([a-zA-Z]+(?:\s+[a-zA-Z]+){0,2})(?=\s+(?:bol|hai|hun|hoon|hu|from|se)\b)"),
-    re.compile(r"(?:मेरा नाम|मैं|नाम\s*:)\s*([^\s,।.!?]+(?:\s+[^\s,।.!?]+){0,2})(?=\s+(?:बोल|हूँ|हूं|है|से)\b|[,\s।.])"),
+    re.compile(r"(?i)\b(?:my name is|i am|this is|name\s*:)\s+(?!(?:in|at|near|from|reporting|calling|facing|having|writing|complaining|living|located|standing)\b)([A-Z][a-z]+(?:\s+(?!(?:from|in|at|near|and|se)\b)[A-Z][a-z]+){0,2})"),
+    re.compile(r"(?i)\b(?:mera naam|hamar naam|hamaar naam|hamra naam|hamar naav|hamaar naav|hamar naaw|main|mai)\s+([a-zA-Z]+(?:\s+(?!(?:from|in|at|near|se)\b)[a-zA-Z]+){0,2})(?=\s+(?:bol|hai|hun|hoon|hu|ba|bani|hawe|hawa)\b)"),
+    re.compile(r"(?:मेरा नाम|हमार नाम|हमरा नाम|हमर नाम|हमार नांव|हमार नाँव|हमर नाँव|नाम\s*:)\s*([^\s,।.!?]+(?:\s+[^\s,।.!?]+){0,2})(?=\s+(?:बोल|हूँ|हूं|है|बा|बानी|हवे|हई)|[,।.!?]|$)"),
+    re.compile(r"मैं\s+([^\s,।.!?]+(?:\s+(?!से(?:\s|$))[^\s,।.!?]+){0,2})(?=\s+(?:हूँ|हूं)(?:\s|[,।.!?]|$))"),
 ]
 
 _TAG_BY_TYPE = {

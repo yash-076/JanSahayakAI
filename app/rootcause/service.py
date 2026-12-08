@@ -181,7 +181,7 @@ def decide_alert(
             JOIN grievances g ON g.id = t.grievance_id
             WHERE t.status != 'closed'
               AND t.category = %s
-              AND (%s IS NULL OR g.ward_id = %s)
+              AND (%s::integer IS NULL OR g.ward_id = %s)
             """,
             (alert["category"], alert["ward_id"], alert["ward_id"]),
         )

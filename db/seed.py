@@ -283,8 +283,8 @@ def seed_all(use_mock: bool = False) -> dict[str, int]:
             res = create_grievance(
                 conn,
                 raw_text=f"[vague] यहाँ बहुत समस्या है कृपया देखें #{i + 1}",
-                lat=None,
-                lng=None,
+                lat=26.452,
+                lng=80.292,
                 location_text=None,
             )
             _backdate(conn, res["public_id"], [t["id"] for t in res["tasks"]], now - timedelta(days=1))

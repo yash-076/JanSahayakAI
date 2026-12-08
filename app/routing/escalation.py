@@ -85,8 +85,11 @@ def escalate_up(
     task_id: int,
     officer: str,
     reason: str,
+    target_level: int | None = None,
 ) -> dict[str, Any]:
-    """Manually escalate a task one level higher (max 3) with a required reason."""
+    """Escalate to a selected higher level (or the next level) with a required reason."""
+    if not officer.strip():
+        raise ValueError("Acting authority is required")
     if not reason or not reason.strip():
         raise ValueError("Reason is required for escalation")
 
@@ -98,19 +101,23 @@ def escalate_up(
             """
             SELECT id, grievance_id, escalation_level, status
             FROM tasks
-            WHERE id = %s
+            WHERE id = %s FOR UPDATE
             """,
             (task_id,),
         )
         task = cur.fetchone()
         if not task:
             raise LookupError("Task not found")
+        if task["status"] == "closed":
+            raise ValueError("Closed tasks cannot be escalated. Reopen through citizen verification first.")
 
         current_level = int(task.get("escalation_level") or 0)
         if current_level >= 3:
             raise ValueError("Task is already at maximum escalation level 3")
 
-        new_level = current_level + 1
+        new_level = target_level if target_level is not None else current_level + 1
+        if not current_level < new_level <= 3:
+            raise ValueError("Escalation target must be higher than the current level and no higher than level 3")
         mark_review = new_level == 3
 
         cur.execute(
@@ -169,101 +176,11 @@ def refer_to_department(
     to_department_code: str,
     reason: str,
 ) -> dict[str, Any]:
-    """Create a linked assist task in another department while keeping the original open."""
-    if not reason or not reason.strip():
-        raise ValueError("Reason is required for referral")
-
-    clean_reason = reason.strip()
-    actor = f"officer:{officer.strip()}"
-
-    with conn.cursor() as cur:
-        cur.execute("SELECT * FROM tasks WHERE id = %s", (task_id,))
-        original = cur.fetchone()
-        if not original:
-            raise LookupError("Task not found")
-
-        cur.execute(
-            "SELECT code FROM departments WHERE code = %s",
-            (to_department_code,),
-        )
-        if not cur.fetchone():
-            raise ValueError(f"Unknown department_code: {to_department_code}")
-
-        if to_department_code == original["department_code"]:
-            raise ValueError("Target department must differ from current department")
-
-        cur.execute(
-            "SELECT COUNT(*) AS cnt FROM tasks WHERE grievance_id = %s",
-            (original["grievance_id"],),
-        )
-        count = int(cur.fetchone()["cnt"])
-        suffix = chr(ord("A") + count) if count < 26 else f"T{count + 1}"
-
-        orig_summary = original.get("summary") or original.get("description") or clean_reason
-        assist_summary = f"Assist request: {orig_summary}"
-
-        cur.execute(
-            """
-            INSERT INTO tasks (
-                grievance_id, suffix, title, description, category,
-                sub_type, summary, department_code, urgency,
-                confidence, needs_review, related_task_id
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, %s)
-            RETURNING id, grievance_id, suffix, category, department_code, urgency,
-                      related_task_id, escalation_level, status
-            """,
-            (
-                original["grievance_id"],
-                suffix,
-                f"Assist: {original.get('title') or original['category']}",
-                assist_summary,
-                original["category"],
-                original.get("sub_type"),
-                assist_summary,
-                to_department_code,
-                original["urgency"],
-                original.get("confidence"),
-                task_id,
-            ),
-        )
-        assist_task = cur.fetchone()
-
-        cur.execute(
-            """
-            INSERT INTO escalations (
-                task_id, kind, from_department, to_department, reason, actor
-            )
-            VALUES (%s, 'referral', %s, %s, %s, %s)
-            """,
-            (
-                task_id,
-                original["department_code"],
-                to_department_code,
-                clean_reason,
-                actor,
-            ),
-        )
-
-    audit(
-        conn,
-        actor=actor,
-        action="referred",
-        entity="task",
-        entity_id=str(task_id),
-        detail={
-            "assist_task_id": assist_task["id"],
-            "from_department": original["department_code"],
-            "to_department": to_department_code,
-            "reason": clean_reason,
-        },
-    )
-    prio = recompute_priority(conn, assist_task["id"])
-    assist_task["priority_score"] = prio["priority_score"]
-    assist_task["priority_breakdown"] = prio["priority_breakdown"]
-    assist_task["sla_due_at"] = prio["sla_due_at"]
-    assist_task["escalation_label"] = escalation_label(assist_task["escalation_level"])
-    return assist_task
+    """Create or reuse linked departmental work, retaining the original owner."""
+    from app.routing.coordination import refer_work
+    task = refer_work(conn, task_id, officer, to_department_code, reason)
+    task["escalation_label"] = escalation_label(task.get("escalation_level", 0))
+    return task
 
 
 def close_task(conn: psycopg.Connection, task_id: int, actor: str = "system") -> dict[str, Any]:

@@ -7,12 +7,14 @@ from psycopg.types.json import Jsonb
 
 from app.clusters.service import assign_cluster
 from app.core.config import settings
+from app.core.errors import require_location
 from app.core.db import audit
 from app.intake.extract import extract
 from app.intake.masking import mask_pii
 from app.intake.schemas import Category
 from app.routing.escalation import escalation_label
 from app.routing.priority import is_overdue, recompute_priority
+from app.routing.coordination import build_support_plan, refer_work
 
 
 def department_for(conn: psycopg.Connection, category: str) -> str | None:
@@ -66,22 +68,29 @@ def create_grievance(
     channel: str = "web",
     force_needs_review: bool = False,
     extra_review_reason: str | None = None,
+    location_resolution: dict | None = None,
+    dialect: str | None = None,
 ) -> dict[str, Any]:
     """Mask PII, extract issues, route to departments, and persist grievance + tasks."""
+    require_location(lat, lng)
     masked_text, findings = mask_pii(raw_text)
-    extraction = extract(masked_text)
+    extraction = extract(masked_text, **({"dialect": dialect} if dialect else {}))
 
     effective_location_text = location_text or extraction.location_text
-    ward_id = ward_for(conn, lat, lng)
+    precise = (location_resolution or {}).get("precision", "pin") in {"pin", "landmark"}
+    ward_id = ward_for(conn, lat, lng) if precise else None
     public_id = _next_public_id(conn)
 
     resolved_depts = [
         department_for(conn, issue.category.value) for issue in extraction.issues
     ]
+    support_plan = build_support_plan(extraction, masked_text, lambda category: department_for(conn, category)) if any(issue.supporting_actions for issue in extraction.issues) else {"actions": [], "review_indexes": set(), "reasons": {index: issue.routing_reason for index, issue in enumerate(extraction.issues) if issue.routing_reason}}
 
     reasons: list[str] = []
     if extraction.overall_confidence < settings.review_threshold:
         reasons.append("low_confidence")
+    if any(issue.confidence < settings.review_threshold for issue in extraction.issues):
+        reasons.append("low_issue_confidence")
     if any(issue.category == Category.other for issue in extraction.issues):
         reasons.append("category_other")
     if any(dept is None for dept in resolved_depts):
@@ -90,6 +99,8 @@ def create_grievance(
         reasons.append("missing_location")
     if extra_review_reason:
         reasons.append(extra_review_reason)
+    if support_plan["review_indexes"]:
+        reasons.append("supporting_department_review")
 
     needs_review = force_needs_review or len(reasons) > 0
     review_reason = ", ".join(reasons) if reasons else None
@@ -160,6 +171,9 @@ def create_grievance(
                 dept is None
                 or issue.category == Category.other
                 or extraction.overall_confidence < settings.review_threshold
+                or issue.confidence < settings.review_threshold
+                or force_needs_review
+                or idx in support_plan["review_indexes"]
             )
             cur.execute(
                 """
@@ -186,6 +200,22 @@ def create_grievance(
                 ),
             )
             created_tasks.append(cur.fetchone())
+            if idx in support_plan["reasons"]:
+                routing_reason, _ = mask_pii(support_plan["reasons"][idx])
+                cur.execute("UPDATE tasks SET routing_reason = %s WHERE id = %s", (routing_reason, created_tasks[-1]["id"]))
+                created_tasks[-1]["routing_reason"] = routing_reason
+
+    if location_resolution:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE grievances SET location_resolution = %s WHERE id = %s", (Jsonb(location_resolution), grievance_id))
+
+    primary_tasks = list(created_tasks)
+    for action in support_plan["actions"]:
+        source = primary_tasks[action["issue_index"]]
+        support = refer_work(conn, source["id"], "system", action["department"], action["reason"],
+                             category=action["category"], summary=action["summary"], confidence=action["confidence"],
+                             automated=True, compute_priority=False)
+        created_tasks.append(support)
 
     # Compute initial deterministic priority and fixed SLA deadline (cluster size = 1),
     # then embed & assign geo-semantic duplicate cluster (which refreshes cluster priorities).
@@ -246,6 +276,9 @@ def create_grievance(
                 "category": t["category"],
                 "department": t["department_code"],
                 "urgency": t["urgency"],
+                "related_task_id": t.get("related_task_id"),
+                "routing_role": "support" if t.get("related_task_id") else "primary",
+                "routing_reason": t.get("routing_reason", ""),
                 "priority_score": t.get("priority_score", 0.0),
                 "priority_breakdown": t.get("priority_breakdown", {}),
                 "sla_due_at": t.get("sla_due_at"),
@@ -255,6 +288,7 @@ def create_grievance(
             for t in created_tasks
         ],
         "needs_review": needs_review,
+        "departments": sorted({t["department_code"] for t in created_tasks if t["department_code"]}),
         "review_reason": review_reason,
         "masked_text": masked_text,
         "original_text": raw_text,
@@ -270,7 +304,8 @@ def get_grievance_by_public_id(
             """
             SELECT id, public_id, masked_text, location_text, ward_id,
                    channel, language, overall_confidence, status,
-                   needs_review, review_reason, created_at
+                   needs_review, review_reason, created_at, location_resolution,
+                   ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
             FROM grievances
             WHERE public_id = %s
             """,
@@ -286,7 +321,7 @@ def get_grievance_by_public_id(
                    department_code AS department, urgency, confidence,
                    needs_review, status, priority_score, priority_breakdown,
                    sla_due_at, escalation_level, escalated_at,
-                   related_task_id, created_at
+                   related_task_id, created_at, routing_reason
             FROM tasks
             WHERE grievance_id = %s
             ORDER BY id
@@ -296,6 +331,7 @@ def get_grievance_by_public_id(
         tasks = [_enrich_task(t) for t in cur.fetchall()]
 
     grievance["tasks"] = tasks
+    grievance["departments"] = sorted({task["department"] for task in tasks if task.get("department")})
     return grievance
 
 
@@ -320,6 +356,7 @@ def _enrich_task(row: dict[str, Any]) -> dict[str, Any]:
     """Attach computed overdue flag and escalation_label to a task row."""
     row["overdue"] = is_overdue(row.get("sla_due_at"), row.get("status", "open"))
     row["escalation_label"] = escalation_label(row.get("escalation_level", 0))
+    row["routing_role"] = "support" if row.get("related_task_id") else "primary"
     return row
 
 
@@ -354,7 +391,7 @@ def list_tasks(
                    t.urgency, t.confidence, t.needs_review, t.status,
                    t.cluster_id, t.priority_score, t.priority_breakdown, t.sla_due_at,
                    t.escalation_level, t.escalated_at, t.related_task_id,
-                   t.created_at,
+                   t.created_at, t.routing_reason, g.location_text, g.district, g.location_resolution,
                    ST_Y(g.location::geometry) AS lat,
                    ST_X(g.location::geometry) AS lng
             FROM tasks t
@@ -378,7 +415,7 @@ def get_task_by_id(conn: psycopg.Connection, task_id: int) -> dict[str, Any] | N
                    t.urgency, t.confidence, t.needs_review, t.status,
                    t.cluster_id, t.priority_score, t.priority_breakdown, t.sla_due_at,
                    t.escalation_level, t.escalated_at, t.related_task_id,
-                   t.created_at,
+                   t.created_at, t.routing_reason, g.location_text, g.district, g.location_resolution,
                    ST_Y(g.location::geometry) AS lat,
                    ST_X(g.location::geometry) AS lng
             FROM tasks t

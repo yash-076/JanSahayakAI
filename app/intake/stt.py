@@ -1,4 +1,4 @@
-"""Speech-to-text transcription via mock, Groq Whisper, or OpenAI Whisper."""
+"""Speech-to-text transcription via mock, Sarvam, Groq, or OpenAI."""
 
 import math
 import wave
@@ -7,9 +7,12 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from app.core.config import settings
+import httpx
 
-_ALLOWED_EXTENSIONS = {".webm", ".opus", ".wav", ".mp3", ".m4a"}
+from app.core.config import settings
+from app.core.errors import AIServiceUnavailable
+
+_ALLOWED_EXTENSIONS = {".webm", ".opus", ".ogg", ".wav", ".mp3", ".m4a"}
 _MAX_DURATION_SEC = 65.0
 
 _MOCK_STT_FN: Callable[[bytes, str, str | None], dict[str, Any]] | None = None
@@ -115,6 +118,42 @@ def transcribe(
             "language": lang,
             "confidence": _estimate_confidence(text, segments),
         }
+
+    if provider == "sarvam":
+        if not settings.sarvam_api_key:
+            raise AIServiceUnavailable("Voice transcription requires SARVAM_API_KEY in the backend .env.")
+        try:
+            response = httpx.post(
+                "https://api.sarvam.ai/speech-to-text",
+                headers={"api-subscription-key": settings.sarvam_api_key},
+                files={"file": (filename, audio_bytes)},
+                data={
+                    "model": settings.sarvam_stt_model,
+                    "mode": "transcribe",
+                    "language_code": {"hi": "hi-IN", "en": "en-IN"}.get(lang_arg, "unknown"),
+                },
+                timeout=30,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            text = str(payload.get("transcript") or "").strip()
+            language = str(payload.get("language_code") or language_hint or "auto").split("-")[0]
+            return {
+                "text": text,
+                "language": language,
+                # Sarvam returns language probability, not transcript confidence.
+                "confidence": _estimate_confidence(text, None),
+            }
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 402:
+                raise AIServiceUnavailable("Sarvam speech credits are exhausted. Please type your complaint.") from exc
+            raise AIServiceUnavailable(
+                "Voice transcription is temporarily unavailable. Please type your complaint or try again shortly."
+            ) from exc
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
+            raise AIServiceUnavailable(
+                "Voice transcription is temporarily unavailable. Please type your complaint or try again shortly."
+            ) from exc
 
     if provider == "openai":
         from openai import OpenAI

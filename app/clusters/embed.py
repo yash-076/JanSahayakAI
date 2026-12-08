@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable
 
 from app.core.config import settings
+from app.core.errors import AIServiceUnavailable
 from app.core.llm import get_embeddings_model
 
 _EMBEDDER = None
@@ -43,7 +44,12 @@ def embed_text(text: str) -> list[float]:
         if _FAKE_EMBEDDER_FN is not None:
             return _FAKE_EMBEDDER_FN(text)
         return _default_fake_embed(text)
-    return _get_embedder().embed_query(text)
+    try:
+        return _get_embedder().embed_query(text)
+    except Exception as exc:
+        raise AIServiceUnavailable(
+            "The AI embedding service is temporarily unavailable. Please try again shortly."
+        ) from exc
 
 
 def format_vector(vec: list[float]) -> str:

@@ -9,6 +9,7 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
   const timerRef = useRef(null);
+  const streamRef = useRef(null);
 
   const micSupported =
     typeof navigator !== "undefined" &&
@@ -19,8 +20,10 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
       if (recorderRef.current && recorderRef.current.state === "recording") {
+        recorderRef.current.onstop = null;
         recorderRef.current.stop();
       }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
     };
   }, []);
 
@@ -30,16 +33,22 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
       setError(
         t(
           "Live mic recording requires localhost or HTTPS. You can upload an audio file or type below.",
-          "लाइव माइक रिकॉर्डिंग के लिए localhost या HTTPS ज़रूरी है। आप ऑडियो फ़ाइल अपलोड कर सकते हैं या नीचे लिख सकते हैं।"
-        )
+          "लाइव माइक रिकॉर्डिंग के लिए localhost या HTTPS ज़रूरी है। आप ऑडियो फ़ाइल अपलोड कर सकते हैं या नीचे लिख सकते हैं।",
+        ),
       );
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      streamRef.current = stream;
+      const mimeType =
+        ["audio/webm", "audio/mp4", "audio/ogg"].find((type) =>
+          MediaRecorder.isTypeSupported(type),
+        ) || "";
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
       chunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {
@@ -51,11 +60,19 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
       recorder.onstop = () => {
         stream.getTracks().forEach((tr) => tr.stop());
         if (timerRef.current) clearInterval(timerRef.current);
-        const blob = new Blob(chunksRef.current, { type: mimeType || "audio/webm" });
+        const actualType = recorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: actualType });
         setRecording(false);
         setSeconds(0);
         if (blob.size > 0) {
-          onRecorded(blob);
+          onRecorded(
+            blob,
+            actualType.includes("mp4")
+              ? "recording.m4a"
+              : actualType.includes("ogg")
+                ? "recording.ogg"
+                : "recording.webm",
+          );
         }
       };
 
@@ -64,14 +81,17 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
       setRecording(true);
       setSeconds(0);
       timerRef.current = setInterval(() => {
-        setSeconds((s) => s + 1);
+        setSeconds((s) => {
+          if (s >= 59 && recorder.state === "recording") recorder.stop();
+          return s + 1;
+        });
       }, 1000);
     } catch {
       setError(
         t(
           "Microphone permission was denied. You can upload an audio file or type below.",
-          "माइक्रोफ़ोन की अनुमति नहीं मिली। आप ऑडियो फ़ाइल अपलोड कर सकते हैं या नीचे लिख सकते हैं।"
-        )
+          "माइक्रोफ़ोन की अनुमति नहीं मिली। आप ऑडियो फ़ाइल अपलोड कर सकते हैं या नीचे लिख सकते हैं।",
+        ),
       );
     }
   };
@@ -95,8 +115,19 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-      {error && <div className="alert alert-warn" style={{ marginBottom: 0 }}>{error}</div>}
-      <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+      {error && (
+        <div className="alert alert-warn" style={{ marginBottom: 0 }}>
+          {error}
+        </div>
+      )}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: "0.65rem",
+          flexWrap: "wrap",
+        }}
+      >
         {!recording ? (
           <button
             type="button"
@@ -109,7 +140,9 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
             🎙️ {t("Speak", "बोलें")}
           </button>
         ) : (
-          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+          <div
+            style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}
+          >
             <button
               type="button"
               className="mic-btn recording"
@@ -120,16 +153,20 @@ export default function VoiceRecorder({ disabled, onRecorded }) {
               ⏹
             </button>
             <span className="badge badge-warn">
-              {t("Recording", "रिकॉर्डिंग")} {fmt(seconds)} — {t("Tap to send", "भेजने के लिए रोकें")}
+              {t("Recording", "रिकॉर्डिंग")} {fmt(seconds)} —{" "}
+              {t("Tap to send", "भेजने के लिए रोकें")}
             </span>
           </div>
         )}
 
-        <label className="btn btn-outline" style={{ cursor: "pointer", fontSize: "0.9rem" }}>
+        <label
+          className="btn btn-outline"
+          style={{ cursor: "pointer", fontSize: "0.9rem" }}
+        >
           🎧 {t("Upload audio", "ऑडियो फ़ाइल")}
           <input
             type="file"
-            accept=".webm,.opus,.wav,.mp3,.m4a,audio/*"
+            accept=".webm,.opus,.ogg,.wav,.mp3,.m4a,audio/*"
             style={{ display: "none" }}
             disabled={disabled || recording}
             onChange={handleAudioFile}

@@ -1,0 +1,148 @@
+# JanSahayak AI
+
+Create a Python virtual environment, install `requirements.txt`, and run `npm ci`
+inside `web/` for a fresh checkout. The current checkout already has dependencies.
+
+Keep backend configuration in `.env` at the project root:
+
+```dotenv
+DATABASE_URL=postgresql://USER:PASSWORD@HOST:5432/DATABASE
+LLM_PROVIDER=gemini
+GOOGLE_API_KEY=YOUR_KEY
+GEMINI_MODEL=gemini-3.5-flash-lite
+CORS_ORIGINS=http://localhost:5173
+```
+
+Use a model available to your Google account. Set speech credentials and
+`STT_PROVIDER=sarvam`, `STT_PROVIDER=groq`, or `STT_PROVIDER=openai` to enable real audio transcription.
+Sarvam uses `SARVAM_API_KEY` and optionally `SARVAM_STT_MODEL` (default `saaras:v4`).
+Its integration follows the [Sarvam REST API](https://docs.sarvam.ai/api-reference/speech-to-text/transcribe).
+The default speech provider is `mock`.
+
+For Sarvam speech input and spoken assistant replies, add these settings to the
+backend `.env` (keep your real key private):
+
+```dotenv
+STT_PROVIDER=sarvam
+SARVAM_API_KEY=YOUR_SARVAM_KEY
+SARVAM_STT_MODEL=saaras:v4
+SARVAM_TTS_MODEL=bulbul:v4-flash
+SARVAM_TTS_SPEAKER=aparna_hi_customer
+```
+
+The microphone and audio upload use Sarvam speech-to-text. Assistant questions
+and the Listen button use `POST /speech/synthesize` for Hindi/English WAV audio.
+Mute stops playback and automatic synthesis. Spoken replies are cached in backend
+memory (32 entries, cleared on restart) so repeating a reply saves credits.
+Text is masked before speech synthesis. Failed synthesis leaves the text visible.
+The [text-to-speech API](https://docs.sarvam.ai/api-reference/text-to-speech/convert)
+uses the same account key as transcription. Your account's available credits are
+consumed automatically; monitor them in the
+[Sarvam dashboard](https://indus.sarvam.ai).
+
+Apply the idempotent schema and additive migrations, then run both services from
+the project root:
+
+```sh
+.venv/bin/python -m db.migrate
+python3 run.py
+```
+
+The launcher connects the frontend to port 8000 explicitly and stops both services
+when you press Ctrl+C. Stop any older servers using ports 8000/5173 first.
+
+Alternatively, start the backend separately:
+
+```sh
+.venv/bin/python -m uvicorn app.main:app --reload --reload-include .env
+```
+
+In another terminal, start the frontend:
+
+```sh
+cd web
+VITE_API_BASE_URL=http://127.0.0.1:8000 npm run dev -- --host localhost --strictPort
+```
+
+Open <http://localhost:5173>. API documentation is at
+<http://localhost:8000/docs>; `/health/db` verifies the database connection.
+The backend reloads when Python files or `.env` change. The frontend defaults to
+`http://localhost:8000`; an optional `web/.env` can set `VITE_API_BASE_URL`.
+Never put backend secrets in frontend environment files.
+
+Run offline backend checks and build the frontend:
+
+```sh
+LLM_PROVIDER=mock STT_PROVIDER=mock EMBEDDINGS=fake DATABASE_URL='' .venv/bin/python -m pytest -q
+npm --prefix web run build
+```
+
+## Workspaces and implementation notes
+
+- `/citizen`: text, corrected voice transcripts, and editable photo complaint drafts.
+- `/`: select the citizen, officer or admin portal.
+- `/citizen/track`: complaint reference, task progress, time targets, activity and citizen confirmation.
+- `/officer`: department/authority queues, review, assignment, multi-department coordination, selected-authority escalation and evidence.
+- `/admin`: district/category analytics, backlog age, demand changes, clusters and recurrence.
+- `/officer/review`, `/officer/escalations`: dedicated officer queues.
+- `/admin/clusters`, `/admin/patterns`, `/admin/audit`: oversight views.
+- `/admin/channels`: WhatsApp/call setup readiness, queue health and delivery counts.
+- `/admin/quality`: reference-based speech evaluation, labeled routing benchmark and result export.
+
+Frontend implementation is organized under `web/src/features`; shared controls
+live under `components`, and speech playback under `hooks`. Backend additions are
+in `app/intelligence`, alongside the existing domain modules.
+
+See [architecture and production limits](docs/ARCHITECTURE.md),
+[the live demo script](docs/DEMO_SCRIPT.md), and
+[submission requirements and judging evidence](docs/HACKATHON_SUBMISSION.md).
+This local workspace uses demo roles rather than production authentication.
+Awadhi field accuracy requires consented, independently transcribed recordings.
+
+## Automatic issue-location lookup
+
+Continue with a typed message or confirmed speech transcript to find map matches
+for the place named in it. Confirm a suggestion or move the pin; uncertain matches
+are labeled approximate. If the place is unclear, give a village/area/landmark and
+city/district. The same flow works when location is supplied in a follow-up.
+
+The default uses Photon/OpenStreetMap and requires no new API key. Optional backend
+setting: `GEOCODER_URL=https://photon.komoot.io/api/`. See the geocoder usage and
+precision notes in `docs/ARCHITECTURE.md`. Apply migration 005 using
+`.venv/bin/python -m db.migrate` when updating an older checkout.
+
+An issue location is mandatory for every new registration: either tag a map pin
+or confirm a location identified from text/voice. There is no skip-location option.
+If automatic lookup fails, choose a pin or provide more detail. Backend validation
+also enforces this on direct text/audio submissions. Conversations can remain as
+unregistered drafts while waiting for a location; skip replies, AI completeness
+and the follow-up question limit cannot bypass the requirement.
+
+## Bhojpuri regional-language trial
+
+Select **भोजपुरी · Bhojpuri (trial)** in Speak it. Bhojpuri is also accepted in
+complaint text and regional-language follow-up/classification prompts. The selected
+voice dialect is retained with the conversation and supplied to follow-up and
+classification steps. Quality & trust can evaluate Bhojpuri recordings separately.
+
+Sarvam's published STT codes do not include a separate Bhojpuri code, so the app
+uses the Hindi (`hi-IN`) compatibility pathway. The citizen must review/correct
+the transcript; no Bhojpuri speech-accuracy claim has been validated. Spoken replies
+use the configured Aparna Hindi voice, not a dedicated native Bhojpuri voice.
+See [Sarvam's language-code reference](https://docs.sarvam.ai/api/api-guides-tutorials/speech-to-text/how-to/specify-language-codes).
+
+The three portals have separate layouts and navigation. Citizen services use a
+public header; officers use the blue case workspace; admins use the purple
+oversight workspace. `/track?id=...` and `/quality` still redirect to their new
+locations, preserving query parameters. Portal selection is a demo interface
+switch; it does not implement authentication or restrict API access.
+
+## Twilio intake channels
+
+WhatsApp and inbound phone calls reuse the same confirmed-location intake and
+multi-department routing pipeline. See [Twilio setup](docs/TWILIO_SETUP.md) for
+the Sandbox/phone number, HTTPS webhook URLs, required environment values and
+verification commands. The credentials are backend-only; activation remains off
+until the external sender and public URL are configured. The automatic worker
+uses PostgreSQL for durable inbox/outbox processing, not in-memory background
+jobs. Real inbound carrier testing is still required after activation.

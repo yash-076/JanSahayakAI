@@ -76,6 +76,12 @@ class _FakeE2ECursor:
         elif q.startswith("SELECT * FROM intake_sessions WHERE id = %s"):
             row = self._db.sessions.get(params[0])
             self._one = dict(row) if row else None
+        elif q.startswith("UPDATE intake_sessions SET lat = %s"):
+            lat, lng, resolution, sid = params
+            self._db.sessions[sid].update(lat=lat, lng=lng, location_resolution=resolution.obj)
+        elif q.startswith("UPDATE grievances SET location_resolution = %s"):
+            resolution, gid = params
+            next(row for row in self._db.grievances if row["id"] == gid)["location_resolution"] = resolution.obj
         elif q.startswith("UPDATE intake_sessions SET status = 'closed'"):
             public_id, sid = params
             self._db.sessions[sid]["status"] = "closed"
@@ -691,7 +697,7 @@ def test_full_demo_e2e(monkeypatch, tmp_path) -> None:
 
     r_reply = client.post(
         f"/intake/{sid}/reply",
-        json={"text": "काकादेव मेन रोड के पास, मेरा फोन 9876543210"},
+        json={"text": "काकादेव मेन रोड के पास, मेरा फोन 9876543210", "lat": 26.4525, "lng": 80.2921},
     )
     assert r_reply.status_code == 200
     assert r_reply.json()["done"] is True
