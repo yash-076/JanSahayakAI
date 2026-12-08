@@ -226,3 +226,17 @@ approved WhatsApp sender, select a Voice-capable number and configure a public
 HTTPS backend origin. Integration is disabled until those exist; readiness does
 not imply a successful real carrier test. See [Twilio setup](TWILIO_SETUP.md) for
 configuration, retention, dialect limits and production boundaries.
+
+### Flood-related shared responsibility
+
+The taxonomy includes `flooding`, defaulting to WATER under this project's
+configured routing policy (migration008). A still-unrepaired fallen electricity
+pole explicitly caused by flooding can therefore have an ELEC primary task and a
+WATER supporting task to assess flood impact and coordinate safe site access.
+Current water conditions and whether wires are energized remain unconfirmed
+unless stated. Negated or explicitly resolved flood context should not generate
+new flood work. This default must be reviewed against local flood-response
+jurisdiction before production. Mapping updates preserve existing operator
+configuration. Existing complaint decisions are not retrospectively overwritten.
+The quality benchmark counts evidence-grounded supporting work through the same
+planning function used during complaint registration.

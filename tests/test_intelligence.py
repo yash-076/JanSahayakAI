@@ -121,3 +121,26 @@ def test_seasonal_comparison_requires_a_prior_year_baseline():
     assert comparison["comparisons"][0]["current"] == 1
     assert comparison["comparisons"][0]["previous"] == 5
     assert comparison["comparisons"][0]["change_percent"] == -80
+
+
+@pytest.mark.parametrize('evidence,confidence,expected', [('due to flood',.95,True),('invented overflowing drain',.95,False),('due to flood',.2,False)])
+def test_benchmark_scores_grounded_supporting_department_like_real_routing(monkeypatch,evidence,confidence,expected):
+    from contextlib import contextmanager
+    from app.intake.schemas import Extraction, Issue, SupportingAction
+    class Cursor:
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def execute(self,*args): pass
+        def fetchall(self): return [{'category':'power_fault','department_code':'ELEC'},{'category':'flooding','department_code':'WATER'}]
+    class Connection:
+        def cursor(self): return Cursor()
+    @contextmanager
+    def connection(): yield Connection()
+    monkeypatch.setattr('app.intelligence.router.get_conn',connection)
+    monkeypatch.setattr('app.intelligence.router.extract',lambda _:Extraction(issues=[Issue(category='power_fault',sub_type='fallen_pole',urgency='high',summary='Pole fallen due to flood',confidence=.95,
+        supporting_actions=[SupportingAction(category='flooding',summary='Assess flood impact',reason='Flood-damaged site',evidence=evidence,confidence=confidence)])],language='en',overall_confidence=.95))
+    response=TestClient(app).post('/quality/routing',json={'samples':[{'text':'Electricity pole has fallen due to flood','category':'flooding','urgency':'high','department':'WATER'}]})
+    assert response.status_code==200,response.text
+    sample=response.json()['samples'][0]
+    assert sample['correct']==expected and sample['department_correct']==expected
+    assert ('WATER' in sample['predicted_departments'])==expected

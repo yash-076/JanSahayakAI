@@ -70,6 +70,40 @@ The backend reloads when Python files or `.env` change. The frontend defaults to
 `http://localhost:8000`; an optional `web/.env` can set `VITE_API_BASE_URL`.
 Never put backend secrets in frontend environment files.
 
+### Gemini works locally but fails in production
+
+Set `LLM_PROVIDER`, `GOOGLE_API_KEY`, and `GEMINI_MODEL` in the backend hosting
+service's environment settings; the local `.env` is excluded from Git. Match the
+working local model and key, without literal wrapping quotes or extra whitespace.
+Rebuild with `requirements.txt` to use the same pinned Gemini SDK versions.
+`/health` checks the web process only; it does not call Gemini.
+
+Run this in the deployed backend shell (it makes one synthetic structured AI
+request using the intake follow-up schema and may consume API quota):
+
+```sh
+python -m app.core.check_ai
+```
+
+The command reports package versions, model, key presence and a safe failure
+reason. It does not print credentials, provider messages or complaint text.
+Production request logs also include `reason=...`:
+
+| Reason | Check |
+| --- | --- |
+| `unsupported_server_region` | Backend server region/outbound IP eligibility for Gemini, rather than the browser's location. |
+| `billing_or_free_tier_restriction` | Google project's free-tier eligibility and billing status. |
+| `invalid_api_key` / `api_key_restriction` | Backend key value and its API/IP restrictions in Google Cloud. |
+| `model_unavailable` | Production `GEMINI_MODEL` matches the model available to the key. |
+| `structured_output_rejected` | Installed SDK versions match locally; the deployed model supports the schema. |
+| `quota_or_rate_limit` | Project quotas and current usage. |
+| `permission_denied` | Project access and API permissions. |
+| `unclassified_provider_error` | Inspect privately with the hosting/provider support team; the classifier could not identify it. |
+
+For the API-key-based Gemini Developer API used here, also check for unexpected
+`GOOGLE_GENAI_USE_VERTEXAI` or `GOOGLE_CLOUD_PROJECT` settings that can change SDK
+backend selection. See [Google's troubleshooting guide](https://ai.google.dev/gemini-api/docs/troubleshooting).
+
 Run offline backend checks and build the frontend:
 
 ```sh
@@ -146,3 +180,9 @@ verification commands. The credentials are backend-only; activation remains off
 until the external sender and public URL are configured. The automatic worker
 uses PostgreSQL for durable inbox/outbox processing, not in-memory background
 jobs. Real inbound carrier testing is still required after activation.
+
+Flood-related complaints can involve multiple desks: `power_fault` → ELEC and
+`flooding` → WATER. Apply migration008 and deploy the updated backend for this
+taxonomy. The default water desk handles flood-impact coordination in this demo;
+confirm jurisdiction before a real deployment. Existing reports need an audited
+referral to add newly recognized departmental work.

@@ -181,24 +181,10 @@ def _apply_outcome(
         )
         verification = cur.fetchone()
 
+        # Photo/vision assessment never closes work. The human resolution service
+        # atomically closes the parent and linked reports after its two-party check.
         if outcome == "approve":
-            cur.execute(
-                "UPDATE tasks SET status = 'closed', needs_review = FALSE WHERE id = %s",
-                (task_id,),
-            )
-            cur.execute(
-                """
-                SELECT COUNT(*) AS remaining
-                FROM tasks
-                WHERE grievance_id = %s AND status != 'closed'
-                """,
-                (grievance_id,),
-            )
-            if int(cur.fetchone()["remaining"]) == 0:
-                cur.execute(
-                    "UPDATE grievances SET status = 'closed', updated_at = now() WHERE id = %s",
-                    (grievance_id,),
-                )
+            pass
         elif outcome == "reopen":
             cur.execute(
                 """
@@ -416,12 +402,9 @@ def citizen_confirm(
         "vision", {"status": "inconclusive", "reasons": ["No vision assessment yet"]}
     )
 
-    outcome, reasons = combine(
-        metadata=meta_signal,
-        vision=vision_signal,
-        citizen=resolved,
-        urgency=task["urgency"],
-    )
+    from app.resolution.service import record_citizen_response
+    decision = record_citizen_response(conn, task_id, resolved)
+    outcome, reasons = decision["outcome"], decision["reasons"]
     signals = {
         "metadata": meta_signal,
         "vision": vision_signal,

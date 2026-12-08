@@ -434,7 +434,7 @@ class _FakeE2ECursor:
             t = next((x for x in self._db.tasks if x["id"] == params[0]), None)
             if t:
                 t["needs_review"] = True
-        elif q.startswith("SELECT id, grievance_id, urgency FROM tasks WHERE id = %s"):
+        elif q.startswith("SELECT id, grievance_id, urgency"):
             t = next((x for x in self._db.tasks if x["id"] == params[0]), None)
             self._one = dict(t) if t else None
         elif q.startswith("SELECT signals FROM verifications"):
@@ -752,7 +752,7 @@ def test_full_demo_e2e(monkeypatch, tmp_path) -> None:
         json={"resolved": True},
     )
     assert r_cit.status_code == 200
-    assert r_cit.json()["outcome"] == "approve"
+    assert r_cit.json()["outcome"] == "review"  # explicit officer resolution is still required
 
     # Step 5: Audit trail has entries for every step
     actions = {a["action"] for a in db.audit_log}

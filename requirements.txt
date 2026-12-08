@@ -9,8 +9,9 @@ python-multipart
 psycopg[binary]
 
 # LLM & Embeddings
-langchain-core
-langchain-google-genai
+langchain-core==1.9.2
+langchain-google-genai==4.5.4
+google-genai==3.8.0
 langchain-openai
 
 # Speech to text

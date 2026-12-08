@@ -251,5 +251,6 @@ INSERT INTO category_map (category, department_code) VALUES
     ('streetlight', 'ELEC'),
     ('power_fault', 'ELEC'),
     ('water_supply', 'WATER'),
-    ('water_leak', 'WATER')
+    ('water_leak', 'WATER'),
+    ('flooding', 'WATER')
 ON CONFLICT (category) DO NOTHING;

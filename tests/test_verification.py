@@ -158,7 +158,7 @@ class _FakeVerifyCursor:
                     "detail": detail.obj,
                 }
             )
-        elif q.startswith("SELECT id, grievance_id, urgency FROM tasks WHERE id = %s"):
+        elif q.startswith("SELECT id, grievance_id, urgency"):
             t = next((x for x in self._db.tasks if x["id"] == params[0]), None)
             self._one = dict(t) if t else None
         elif q.startswith("SELECT signals FROM verifications"):
@@ -273,9 +273,9 @@ def test_four_photo_pairs_and_citizen_reopen(monkeypatch, tmp_path) -> None:
 
     r_cit1 = client.post("/tasks/1/citizen-confirm", json={"resolved": True})
     assert r_cit1.status_code == 200
-    assert r_cit1.json()["outcome"] == "approve"
-    assert db1.tasks[0]["status"] == "closed"
-    assert db1.grievances[0]["status"] == "closed"
+    assert r_cit1.json()["outcome"] == "review"
+    assert db1.tasks[0]["status"] == "open"
+    assert db1.grievances[0]["status"] == "open"
 
     # 2) Wrong location (>100m away) -> review even when citizen confirms yes
     db2 = _FakeVerifyDB(lat=lat, lng=lng)
@@ -336,8 +336,8 @@ def test_four_photo_pairs_and_citizen_reopen(monkeypatch, tmp_path) -> None:
     assert ver_resp.json()["verification"]["outcome"] == "reopen"
 
 
-def test_parent_resolves_only_when_all_child_tasks_closed(monkeypatch, tmp_path) -> None:
-    """Parent grievance stays open until all child tasks are approved/closed."""
+def test_photo_and_citizen_cannot_close_parent_without_officer_approval(monkeypatch, tmp_path) -> None:
+    """Photo evidence and citizen agreement cannot substitute for officer approval."""
     _setup_vision_mock(monkeypatch)
     monkeypatch.setattr(settings, "uploads_dir", str(tmp_path))
 
@@ -362,24 +362,24 @@ def test_parent_resolves_only_when_all_child_tasks_closed(monkeypatch, tmp_path)
 
     good_after = _make_jpeg(lat=lat, lng=lng, taken_at=now - timedelta(minutes=5))
 
-    # Approve task 1 only -> parent stays open
+    # Citizen confirms task 1; officer has not approved it
     client.post(
         "/tasks/1/evidence",
         data={"kind": "after"},
         files={"file": ("a1.jpg", good_after, "image/jpeg")},
     )
     r1 = client.post("/tasks/1/citizen-confirm", json={"resolved": True})
-    assert r1.json()["outcome"] == "approve"
-    assert db.tasks[0]["status"] == "closed"
+    assert r1.json()["outcome"] == "review"
+    assert db.tasks[0]["status"] == "open"
     assert db.grievances[0]["status"] == "open"
 
-    # Approve task 2 -> parent closes
+    # Citizen confirms task 2; parent still requires officer approval
     client.post(
         "/tasks/2/evidence",
         data={"kind": "after"},
         files={"file": ("a2.jpg", good_after, "image/jpeg")},
     )
     r2 = client.post("/tasks/2/citizen-confirm", json={"resolved": True})
-    assert r2.json()["outcome"] == "approve"
-    assert db.tasks[1]["status"] == "closed"
-    assert db.grievances[0]["status"] == "closed"
+    assert r2.json()["outcome"] == "review"
+    assert db.tasks[1]["status"] == "open"
+    assert db.grievances[0]["status"] == "open"

@@ -56,6 +56,8 @@ class Settings(BaseModel):
     public_web_url: str = os.getenv("PUBLIC_WEB_URL", "").rstrip("/")
 
     embeddings_mode: str = os.getenv("EMBEDDINGS", "gemini").lower()
+    duplicate_radius_m: float = float(os.getenv("DUPLICATE_RADIUS_M", "50"))
+    duplicate_max_distance: float = float(os.getenv("DUPLICATE_MAX_DISTANCE", "0.12"))
     cluster_window_days: int = int(os.getenv("CLUSTER_WINDOW_DAYS", "14"))
     cluster_radius_m: float = float(os.getenv("CLUSTER_RADIUS_M", "500"))
     cluster_max_distance: float = float(os.getenv("CLUSTER_MAX_DISTANCE", "0.35"))

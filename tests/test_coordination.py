@@ -49,3 +49,23 @@ def test_low_confidence_primary_blocks_automatic_support():
 def test_suffix_allocation_handles_gaps_and_more_than_26_tasks():
     assert next_suffix({"A", "C"}) == "B"
     assert next_suffix({chr(65 + n) for n in range(26)} | {"T27"}) == "T28"
+
+
+def test_flood_damaged_pole_routes_electricity_and_grounded_water_support():
+    text = 'Electricity pole has fallen due to flood and has been lying there since the day before yesterday'
+    output = Extraction(issues=[Issue(category='power_fault', sub_type='fallen_pole', urgency='high', summary='Unrepaired fallen electricity pole', confidence=.95,
+        supporting_actions=[SupportingAction(category='flooding', summary='Assess flood impact and coordinate safe site access', reason='The unresolved pole collapse is explicitly flood-related; current water conditions need assessment.', evidence='due to flood', confidence=.9)])], language='en', overall_confidence=.95)
+    mapping={'power_fault':'ELEC','flooding':'WATER'}
+    plan=build_support_plan(output,text,mapping.get)
+    assert len(plan['actions'])==1 and plan['actions'][0]['department']=='WATER'
+    assert plan['actions'][0]['category']=='flooding'
+    assert not plan['review_indexes']
+    assert {mapping[issue.category.value] for issue in output.issues} | {action['department'] for action in plan['actions']} == {'ELEC','WATER'}
+
+
+def test_missing_flood_mapping_goes_to_review_instead_of_inventing_a_desk():
+    text='Flooding has damaged an electricity pole'
+    output=Extraction(issues=[Issue(category='power_fault',sub_type='fallen_pole',urgency='high',summary=text,confidence=.95,
+        supporting_actions=[SupportingAction(category='flooding',summary='Assess flood impact',reason='Flood-damaged site',evidence='Flooding',confidence=.9)])],language='en',overall_confidence=.95)
+    plan=build_support_plan(output,text,{'power_fault':'ELEC'}.get)
+    assert plan['review_indexes']=={0} and not plan['actions']

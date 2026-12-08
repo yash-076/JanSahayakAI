@@ -17,6 +17,29 @@ T = TypeVar("T", bound=BaseModel)
 _MOCK_REGISTRY: dict[type[BaseModel], Callable[[Any], Any]] = {}
 
 
+def provider_error_reason(exc: Exception) -> str:
+    """Classify upstream failures without returning provider text or request data."""
+    current: BaseException | None = exc
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        message = str(current).lower()
+        for markers, reason in (
+            (("user location is not supported", "unsupported country", "unsupported region"), "unsupported_server_region"),
+            (("free tier is not available", "free tier unavailable", "billing"), "billing_or_free_tier_restriction"),
+            (("api key not valid", "api_key_invalid", "api key expired", "api key was reported as leaked"), "invalid_api_key"),
+            (("api_key_ip_address_blocked", "api_key_http_referrer_blocked", "api_key_service_blocked"), "api_key_restriction"),
+            (("response_schema", "response_json_schema", "json_schema", "function_declarations"), "structured_output_rejected"),
+            (("model is not found", "not found for api version", "not supported for generatecontent"), "model_unavailable"),
+            (("resource_exhausted", "quota exceeded", "rate limit"), "quota_or_rate_limit"),
+            (("permission_denied", "permission denied"), "permission_denied"),
+        ):
+            if any(marker in message for marker in markers):
+                return reason
+        current = current.__cause__ or current.__context__
+    return "unclassified_provider_error"
+
+
 def register_mock(schema: type[T], fn: Callable[[Any], T | dict[str, Any]]) -> None:
     """Register a mock handler for a Pydantic output schema."""
     _MOCK_REGISTRY[schema] = fn
@@ -74,7 +97,10 @@ def get_structured(schema: type[T]) -> Runnable[Any, T]:
             return schema.model_validate(result)
         except Exception as exc:
             # Provider exception text can contain request data or credentials.
-            logger.warning("AI request failed: %s", type(exc).__name__)
+            logger.warning(
+                "AI request failed: %s provider=%s schema=%s reason=%s",
+                type(exc).__name__, provider, schema.__name__, provider_error_reason(exc),
+            )
             raise AIServiceUnavailable(
                 "The AI service is temporarily unavailable. Please try again shortly."
             ) from exc

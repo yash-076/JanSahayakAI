@@ -41,6 +41,9 @@ worker, although the demo needs only the automatic worker.
 3. Set `TWILIO_WHATSAPP_FROM=whatsapp:+<the displayed Sandbox number>`.
 4. In Sandbox settings, set **When a message comes in** to **HTTP POST**:
    `https://YOUR_BACKEND/webhooks/twilio/whatsapp`.
+   In the newer **Tryout UI**, open **Auto-reply settings**, change **Standard**
+   to **Custom**, and enter that same webhook URL using POST. Leaving Standard
+   selected produces Twilio's hosted sample reply instead of invoking this app.
 5. Enable the integration and send a complaint from the joined phone.
 
 The user is asked to reply `AGREE` / `सहमत` before content reaches AI providers.

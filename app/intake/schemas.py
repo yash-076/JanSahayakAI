@@ -20,6 +20,7 @@ class Category(str, Enum):
     power_fault = "power_fault"
     water_supply = "water_supply"
     water_leak = "water_leak"
+    flooding = "flooding"
     public_building = "public_building"
     anganwadi = "anganwadi"
     other = "other"

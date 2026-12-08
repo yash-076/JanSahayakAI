@@ -76,3 +76,30 @@ def test_transactional_multi_department_routing(monkeypatch):
     finally:
         conn.rollback()
         conn.close()
+
+
+@pytest.mark.skipif(os.environ.get('JANSAHAYAK_DB_TESTS') != '1', reason='Opt-in migrated demo PostgreSQL test')
+def test_flood_damaged_pole_creates_electricity_and_water_work(monkeypatch):
+    from app.routing.service import get_grievance_by_public_id
+    text='Electricity pole has fallen due to flood and has been lying there since the day before yesterday'
+    extraction=Extraction(issues=[Issue(category='power_fault',sub_type='fallen_pole',urgency='high',summary='Fallen pole awaiting inspection for two days',confidence=.95,
+        supporting_actions=[SupportingAction(category='flooding',summary='Assess flood impact and coordinate safe access to the fallen pole',reason='Explicit flood-caused infrastructure damage; current water conditions require assessment.',evidence='due to flood',confidence=.95)])],language='en',overall_confidence=.95)
+    monkeypatch.setattr('app.routing.service.extract',lambda *args,**kwargs:extraction)
+    monkeypatch.setattr(settings,'embeddings_mode','fake')
+    conn=psycopg.connect(settings.database_url,row_factory=dict_row,connect_timeout=10)
+    try:
+        mapping=conn.execute("SELECT department_code FROM category_map WHERE category='flooding'").fetchone()
+        assert mapping and mapping['department_code']=='WATER', 'Apply migration008 to the demo database first'
+        result=create_grievance(conn,text,lat=26.85,lng=80.94,location_resolution={'source':'confirmed_geocoder','precision':'area','label':'Synthetic test area'})
+        assert result['departments']==['ELEC','WATER']
+        complaint=get_grievance_by_public_id(conn,result['public_id'])
+        assert {item['category'] for item in complaint['tasks']}=={'power_fault','flooding'}
+        primary=next(item for item in complaint['tasks'] if item['department']=='ELEC')
+        support=next(item for item in complaint['tasks'] if item['department']=='WATER')
+        assert support['related_task_id']==primary['id']
+        assert support['routing_role']=='support' and support['routing_reason']
+        assert not complaint['needs_review']
+        assert not any(item['category'] in {'water_supply','water_leak'} for item in complaint['tasks'])
+    finally:
+        conn.rollback()
+        conn.close()

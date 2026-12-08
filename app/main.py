@@ -19,18 +19,21 @@ from app.verification.router import router as verification_router
 from app.intelligence.router import router as intelligence_router
 
 from app.channels.router import router as channels_router
+from app.resolution.router import router as resolution_router
 
 
 @asynccontextmanager
 async def lifespan(app):
     from app.channels.worker import start_worker
-    handle = start_worker()
+    from app.resolution.worker import start_worker as start_resolution_worker
+    handles = [handle for handle in (start_worker(), start_resolution_worker()) if handle]
     try:
         yield
     finally:
-        if handle:
-            handle[0].set()
-            await asyncio.to_thread(handle[1].join, 3)
+        for stop, thread in handles:
+            stop.set()
+        for stop, thread in handles:
+            await asyncio.to_thread(thread.join, 3)
 
 
 app = FastAPI(title="JanSahayak AI", version="0.1.0", lifespan=lifespan)
@@ -80,6 +83,7 @@ app.include_router(verification_router)
 app.include_router(rootcause_router)
 app.include_router(intelligence_router)
 app.include_router(channels_router)
+app.include_router(resolution_router)
 
 
 @app.get("/health")

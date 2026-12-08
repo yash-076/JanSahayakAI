@@ -15,6 +15,7 @@ from app.intake.schemas import Category
 from app.routing.escalation import escalation_label
 from app.routing.priority import is_overdue, recompute_priority
 from app.routing.coordination import build_support_plan, refer_work
+from app.duplicates.service import link_registered_tasks, attach_duplicate_details
 
 
 def department_for(conn: psycopg.Connection, category: str) -> str | None:
@@ -231,6 +232,9 @@ def create_grievance(
         t["sla_due_at"] = prio["sla_due_at"]
         t["escalation_level"] = prio["escalation_level"]
 
+    link_registered_tasks(conn, [task["id"] for task in created_tasks])
+    attach_duplicate_details(conn, created_tasks)
+
     audit(
         conn,
         actor="system",
@@ -276,6 +280,11 @@ def create_grievance(
                 "category": t["category"],
                 "department": t["department_code"],
                 "urgency": t["urgency"],
+                "duplicate_of_task_id": t.get("duplicate_of_task_id"),
+                "canonical_task_id": t.get("canonical_task_id", t["id"]),
+                "parent_public_id": t.get("parent_public_id"),
+                "is_duplicate": t.get("is_duplicate", False),
+                "report_count": t.get("report_count", 1),
                 "related_task_id": t.get("related_task_id"),
                 "routing_role": "support" if t.get("related_task_id") else "primary",
                 "routing_reason": t.get("routing_reason", ""),
@@ -330,6 +339,9 @@ def get_grievance_by_public_id(
         )
         tasks = [_enrich_task(t) for t in cur.fetchall()]
 
+    attach_duplicate_details(conn, tasks)
+    parents = {task.get("canonical_grievance_id") for task in tasks}
+    grievance["duplicate_parent_public_id"] = tasks[0].get("parent_public_id") if tasks and len(parents) == 1 and grievance["id"] not in parents and None not in parents else None
     grievance["tasks"] = tasks
     grievance["departments"] = sorted({task["department"] for task in tasks if task.get("department")})
     return grievance
@@ -402,7 +414,7 @@ def list_tasks(
             tuple(params),
         )
         rows = list(cur.fetchall())
-    return [_enrich_task(r) for r in rows]
+    return attach_duplicate_details(conn, [_enrich_task(r) for r in rows])
 
 
 def get_task_by_id(conn: psycopg.Connection, task_id: int) -> dict[str, Any] | None:
@@ -425,7 +437,7 @@ def get_task_by_id(conn: psycopg.Connection, task_id: int) -> dict[str, Any] | N
             (task_id,),
         )
         row = cur.fetchone()
-    return _enrich_task(row) if row else None
+    return attach_duplicate_details(conn, [_enrich_task(row)])[0] if row else None
 
 
 def get_task_escalations(
@@ -481,7 +493,7 @@ def list_escalated_tasks(
                 """
             )
         rows = list(cur.fetchall())
-    return [_enrich_task(r) for r in rows]
+    return attach_duplicate_details(conn, [_enrich_task(r) for r in rows])
 
 
 def get_department_stats(conn: psycopg.Connection) -> dict[str, Any]:

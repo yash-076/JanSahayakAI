@@ -23,6 +23,7 @@ def compute_priority(
     days_open: float,
     recurring: bool,
     escalation_level: int = 0,
+    duplicate_count: int = 1,
 ) -> tuple[float, dict[str, float]]:
     """Compute deterministic priority score and component breakdown."""
     severity = float(settings.severity_weights.get(urgency, 2.0))
@@ -41,6 +42,7 @@ def compute_priority(
 
     breakdown = {
         "severity": severity,
+        "duplicate_bonus": round(min(max(duplicate_count - 1, 0), settings.cluster_bonus_cap) * settings.cluster_bonus_per_item, 4),
         "cluster_bonus": cluster_bonus,
         "age_bonus": age_bonus,
         "recurrence_bonus": recurrence_bonus,
@@ -125,12 +127,17 @@ def recompute_priority(
         days_open = max((ref_now - created_at).total_seconds() / 86400.0, 0.0)
         escalation_level = int(task.get("escalation_level") or 0)
 
+        cur.execute("SELECT count(DISTINCT grievance_id) AS report_count FROM tasks WHERE id = (SELECT COALESCE(duplicate_of_task_id,id) FROM tasks WHERE id=%s) OR duplicate_of_task_id = (SELECT COALESCE(duplicate_of_task_id,id) FROM tasks WHERE id=%s)", (task_id,task_id))
+        duplicate_row = cur.fetchone()
+        duplicate_count = int(duplicate_row["report_count"]) if duplicate_row else 1
+
         score, breakdown = compute_priority(
             urgency=task["urgency"],
             cluster_size=cluster_size,
             days_open=days_open,
             recurring=recurring,
             escalation_level=escalation_level,
+            duplicate_count=duplicate_count,
         )
 
         computed_sla = task["sla_due_at"] or sla_due(created_at, task["urgency"])

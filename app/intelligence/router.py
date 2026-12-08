@@ -13,6 +13,7 @@ from app.intake.masking import mask_pii
 from app.intake.schemas import Category, Urgency, SpokenDialect
 from app.intelligence.service import overview, task_estimate
 from app.intelligence.quality import score_transcripts
+from app.routing.coordination import build_support_plan
 
 router = APIRouter()
 
@@ -61,7 +62,21 @@ class WorkflowUpdate(BaseModel):
 
 @router.post("/tasks/{task_id}/workflow")
 def update_workflow(task_id: int, payload: WorkflowUpdate):
+    from app.resolution.service import mark_officer_resolved, cancel_pending, group, lock_workflow
     with get_conn() as conn, conn.cursor() as cur:
+        lock_workflow(conn)
+        try:
+            _, root_id, _ = group(conn, task_id)
+        except LookupError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        if root_id != task_id:
+            raise HTTPException(409, f"Manage parent task {root_id}; this report is a linked duplicate.")
+        if payload.status == "awaiting_verification":
+            try:
+                return mark_officer_resolved(conn, task_id, payload.officer, payload.note)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+        cancel_pending(conn, task_id, "officer_changed_work_status")
         cur.execute("SELECT id, status FROM tasks WHERE id = %s FOR UPDATE", (task_id,))
         existing = cur.fetchone()
         if not existing:
@@ -137,21 +152,25 @@ class RoutingBenchmark(BaseModel):
 @router.post("/quality/routing")
 def routing_benchmark(payload: RoutingBenchmark):
     results = []
-    mapping = {}
-    if any(sample.department for sample in payload.samples):
+    def load_mapping():
         with get_conn() as conn, conn.cursor() as cur:
             cur.execute("SELECT category, department_code FROM category_map")
-            mapping = {row["category"]: row["department_code"] for row in cur.fetchall()}
+            return {row["category"]: row["department_code"] for row in cur.fetchall() if row["category"] != "other"}
+    mapping = load_mapping() if any(sample.department for sample in payload.samples) else {}
     for sample in payload.samples:
         masked, _ = mask_pii(sample.text)
         started = perf_counter()
         output = extract(masked)
-        predicted = {issue.category for issue in output.issues}
+        latency_ms = round((perf_counter() - started) * 1000)
+        if any(issue.supporting_actions for issue in output.issues) and not mapping:
+            mapping = load_mapping()
+        plan = build_support_plan(output, masked, mapping.get)
+        predicted = {issue.category for issue in output.issues} | {Category(action["category"]) for action in plan["actions"]}
         critical = any(issue.urgency == Urgency.critical for issue in output.issues)
         predicted_desks = sorted({mapping[c.value] for c in predicted if c.value in mapping})
         results.append({"expected_category": sample.category.value, "predicted_categories": sorted(c.value for c in predicted),
             "correct": sample.category in predicted, "expected_critical": sample.urgency == Urgency.critical,
-            "predicted_critical": critical, "latency_ms": round((perf_counter() - started) * 1000),
+            "predicted_critical": critical, "latency_ms": latency_ms,
             "expected_department": sample.department, "predicted_departments": predicted_desks,
             "department_correct": sample.department in predicted_desks if sample.department else None})
     critical_cases = sum(r["expected_critical"] for r in results)
@@ -160,4 +179,4 @@ def routing_benchmark(payload: RoutingBenchmark):
             "routing_accuracy": sum(r["department_correct"] for r in labeled_desks) / len(labeled_desks) if labeled_desks else None,
             "critical_recall": sum(r["expected_critical"] and r["predicted_critical"] for r in results) / critical_cases if critical_cases else None,
             "mean_latency_ms": round(sum(r["latency_ms"] for r in results) / len(results)), "samples": results,
-            "note": "Scores category and optional expected-desk inclusion on supplied examples. Latency measures AI analysis only. Small or synthetic sample sets do not establish production accuracy."}
+            "note": "Scores primary and evidence-grounded supporting categories and optional expected-desk inclusion using the configured mapping. Uncertain supporting work is held for review. Latency measures AI analysis only. Small or synthetic sample sets do not establish production accuracy."}
